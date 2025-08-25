@@ -1017,7 +1017,7 @@ function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete,
   const [showSubset, setShowSubset] = useState(false);
   const pkg = packages.find((p) => p.name === selected);
   const [subset, setSubset] = useState(new Set());
-  useEffect(() => { if (pkg) setSubset(new Set(pkg.rules.map((r: any) => r.id))); }, [pkg]);
+  useEffect(() => { if (pkg) setSubset(new Set((pkg as any).rules.map((r: any) => r.id))); }, [pkg]);
   const toggleSubset = (id: string) => setSubset((prev) => { const next = new Set(Array.from(prev)); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
   return (
@@ -1042,7 +1042,7 @@ function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete,
               <button onClick={() => setShowSubset(false)} className="px-2 py-1 rounded-lg border">Close</button>
             </div>
             <div className="max-h-80 overflow-auto space-y-1">
-              {pkg.rules.map((r: any) => (
+              {(pkg as any).rules.map((r: any) => (
                 <label key={r.id} className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={subset.has(r.id)} onChange={() => toggleSubset(r.id)} />
                   <span className="font-medium">{r.id}</span>
@@ -1063,7 +1063,7 @@ function IssuesTable({ issues }: { issues: any[] }) {
   const [q, setQ] = useState("");
   const [col, setCol] = useState("");
   const [rule, setRule] = useState("");
-  const filtered = issues.filter((i)_ => {
+  const filtered = issues.filter((i) => {
     if (q && !String(i.before ?? "").toLowerCase().includes(q.toLowerCase()) && !String(i.after ?? "").toLowerCase().includes(q.toLowerCase())) return false;
     if (col && i.column !== col) return false;
     if (rule && i.ruleId !== rule) return false;
