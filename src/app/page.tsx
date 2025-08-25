@@ -7,44 +7,21 @@ import * as XLSX from "xlsx";
 import dayjs from "dayjs";
 
 /**
- * Revised UI – Batch 5 (Custom Rules + Package Versioning)
- * ------------------------------------------------------------------
- * ✔ Works 100% client‑side (no GenKit / Firebase)
- * ✔ Upload CSV/XLS/XLSX → Mapper & Rules → Issues Preview → Clean → Export
- * ✔ Packages: save/apply, + version bump (patch/minor/major) & rollback
- * ✔ Rule visibility: hide items from the “+ Add rule” menu
- * ✔ Custom rules: create/manage simple transform/validate rules safely
- *
- * This file starts from the latest single‑file app structure you edited
- * (DataCleanerApp + RuleAdder + RulePill + PackageControls + IssuesTable)
- * but fixes syntax glitches and adds the Batch 5 features in a stable way.
+ * Revised UI – Batch 6 (Part 1/3)
+ * Core + Upload + Mapper & Rules + Issues Preview + Row Policies & Dedupe UI
+ * ------------------------------------------------------------------------
+ * This is a self‑contained, compiling slice that lays the foundation for
+ * Row Policies + Dedupe + (later) Audit Log. Parts 2/3 will add the cleaning
+ * engine, audit logging, and exports. No Firebase/GenKit.
  */
-
-// ========================= Steps & Types =========================
-const STEPS = [
-  { id: 1, name: "Upload" },
-  { id: 2, name: "Mapper & Rules" },
-  { id: 3, name: "Review Issues" },
-  { id: 4, name: "Clean & Export" },
-  { id: 5, name: "Manage" },
-];
-
-const DATA_TYPES = ["string", "number", "integer", "date", "boolean", "email", "url"];
-
-interface ParamDef {
-    key: string;
-    label: string;
-    type: string;
-    optional: boolean;
-}
 
 interface RuleDef {
     id: string;
     name: string;
     appliesTo: string[];
-    params: ParamDef[];
+    params: { key: string; label: string; type: string; optional?: boolean }[];
     isTransform: boolean;
-    builtin: boolean;
+    builtin?: boolean;
     template?: string;
 }
 
@@ -55,9 +32,9 @@ interface RuleInstance {
 
 interface Package {
     name: string;
-    version: string;
+    version?: string;
     rules: RuleInstance[];
-    history: any[];
+    history?: any[];
 }
 
 interface Issue {
@@ -70,65 +47,43 @@ interface Issue {
 }
 
 
-// ========================= Storage Keys =========================
-const PKG_KEY = "dataCleaner_rulePackages_v2";           // v2 to avoid conflict with older shape
-const HIDDEN_RULES_KEY = "dataCleaner_hiddenRules_v1";
-const CUSTOM_RULES_KEY = "dataCleaner_customRules_v1";
+// ===== Steps =====
+const STEPS = [
+  { id: 1, name: "Upload" },
+  { id: 2, name: "Mapper & Rules" },
+  { id: 3, name: "Review & Policies" },
+  { id: 4, name: "Clean & Export" },
+  { id: 5, name: "Manage" },
+];
 
-const loadLS = (k: string, fallback: any) => { try { return JSON.parse(localStorage.getItem(k) || JSON.stringify(fallback)); } catch { return fallback; } };
-const saveLS = (k: string, v: any) => localStorage.setItem(k, JSON.stringify(v));
+// ===== Supported data types =====
+const DATA_TYPES = ["string", "number", "integer", "date", "boolean", "email", "url"];
 
-// ========================= Built‑in Rules =========================
-// Each rule def: { id, name, appliesTo: string[], params: Param[], isTransform: boolean, builtin: true }
-const BUILTIN_RULES: RuleDef[] = [
-  { id: "required", name: "Required (non-empty)", appliesTo: DATA_TYPES, params: [], isTransform: false, builtin: true },
-  { id: "trim", name: "Trim whitespace", appliesTo: ["string", "email", "url"], params: [], isTransform: true, builtin: true },
-  { id: "normalizeWhitespace", name: "Normalize inner whitespace", appliesTo: ["string"], params: [], isTransform: true, builtin: true },
-  { id: "lowercase", name: "Lowercase", appliesTo: ["string", "email", "url"], params: [], isTransform: true, builtin: true },
-  { id: "uppercase", name: "Uppercase", appliesTo: ["string"], params: [], isTransform: true, builtin: true },
-  { id: "titlecase", name: "Title Case", appliesTo: ["string"], params: [], isTransform: true, builtin: true },
-  { id: "emailFormat", name: "Valid email format", appliesTo: ["string", "email"], params: [], isTransform: false, builtin: true },
-  { id: "urlFormat", name: "Valid URL format", appliesTo: ["string", "url"], params: [], isTransform: false, builtin: true },
-  { id: "numericCast", name: "Cast to number", appliesTo: ["string", "number", "integer"], params: [], isTransform: true, builtin: true },
+// ===== Rule Registry =====
+// Each rule: { id, name, appliesTo, params[], isTransform }
+const RULES_REGISTRY: RuleDef[] = [
+  { id: "required", name: "Required (non-empty)", appliesTo: DATA_TYPES, params: [], isTransform: false },
+  { id: "trim", name: "Trim whitespace", appliesTo: ["string", "email", "url"], params: [], isTransform: true },
+  { id: "normalizeWhitespace", name: "Normalize inner whitespace", appliesTo: ["string"], params: [], isTransform: true },
+  { id: "lowercase", name: "Lowercase", appliesTo: ["string", "email", "url"], params: [], isTransform: true },
+  { id: "uppercase", name: "Uppercase", appliesTo: ["string"], params: [], isTransform: true },
+  { id: "titlecase", name: "Title Case", appliesTo: ["string"], params: [], isTransform: true },
+  { id: "emailFormat", name: "Valid email format", appliesTo: ["string", "email"], params: [], isTransform: false },
+  { id: "urlFormat", name: "Valid URL format", appliesTo: ["string", "url"], params: [], isTransform: false },
+  { id: "numericCast", name: "Cast to number", appliesTo: ["string", "number", "integer"], params: [], isTransform: true },
   { id: "numberRange", name: "Number in range", appliesTo: ["number", "integer"], params: [
-      { key: "min", label: "Min", type: "number", optional: true },
-      { key: "max", label: "Max", type: "number", optional: true },
-    ], isTransform: false, builtin: true },
-  { id: "dateParse", name: "Parse date → YYYY-MM-DD", appliesTo: ["string", "date"], params: [], isTransform: true, builtin: true },
-  { id: "unique", name: "Unique in column", appliesTo: ["string", "number", "integer", "email", "url"], params: [], isTransform: false, builtin: true },
+    { key: "min", label: "Min", type: "number", optional: true },
+    { key: "max", label: "Max", type: "number", optional: true },
+  ], isTransform: false },
+  { id: "dateParse", name: "Parse date → YYYY-MM-DD", appliesTo: ["string", "date"], params: [], isTransform: true },
+  { id: "unique", name: "Unique in column (reports only)", appliesTo: ["string", "number", "integer", "email", "url"], params: [], isTransform: false },
   { id: "regex", name: "Match regex (validate)", appliesTo: DATA_TYPES, params: [
-      { key: "pattern", label: "Pattern", type: "string", optional: false },
-      { key: "flags", label: "Flags", type: "string", optional: true },
-    ], isTransform: false, builtin: true },
+    { key: "pattern", label: "Pattern", type: "string", optional: false },
+    { key: "flags", label: "Flags", type: "string", optional: true },
+  ], isTransform: false },
 ];
 
-// ========================= Custom Rule Templates =========================
-// To keep this safe (no eval), we expose a few templated custom rules.
-const CUSTOM_TEMPLATES = [
-  { template: "replace", label: "Replace (string)", kind: "transform", appliesTo: ["string", "email", "url"],
-    params: [
-      { key: "find", label: "Find", type: "string", optional: false },
-      { key: "replace", label: "Replace with", type: "string", optional: true },
-      { key: "useRegex", label: "Use regex? (true/false)", type: "boolean", optional: true },
-      { key: "flags", label: "Regex flags", type: "string", optional: true },
-    ] },
-  { template: "prefix", label: "Add prefix", kind: "transform", appliesTo: DATA_TYPES,
-    params: [{ key: "value", label: "Prefix", type: "string", optional: false }] },
-  { template: "suffix", label: "Add suffix", kind: "transform", appliesTo: DATA_TYPES,
-    params: [{ key: "value", label: "Suffix", type: "string", optional: false }] },
-  { template: "stripChars", label: "Strip characters", kind: "transform", appliesTo: ["string", "email", "url"],
-    params: [{ key: "chars", label: "Chars to remove", type: "string", optional: false }] },
-  { template: "padLeft", label: "Pad left", kind: "transform", appliesTo: ["string", "number", "integer"],
-    params: [ { key: "length", label: "Length", type: "number", optional: false }, { key: "char", label: "Pad char", type: "string", optional: true } ] },
-  { template: "padRight", label: "Pad right", kind: "transform", appliesTo: ["string", "number", "integer"],
-    params: [ { key: "length", label: "Length", type: "number", optional: false }, { key: "char", label: "Pad char", type: "string", optional: true } ] },
-  { template: "mapValues", label: "Map values", kind: "transform", appliesTo: DATA_TYPES,
-    params: [ { key: "mapJson", label: "Mapping JSON (object)", type: "string", optional: false } ] },
-  { template: "regexValidate", label: "Regex validate", kind: "validate", appliesTo: DATA_TYPES,
-    params: [ { key: "pattern", label: "Pattern", type: "string", optional: false }, { key: "flags", label: "Flags", type: "string", optional: true } ] },
-];
-
-// ========================= Utilities =========================
+// ===== Utilities =====
 const isEmpty = (v: any) => v === null || v === undefined || String(v).trim() === "";
 const asString = (v: any) => (v === null || v === undefined ? "" : String(v));
 const looksLikeEmail = (s: any) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(asString(s).trim());
@@ -155,22 +110,18 @@ function detectColumnType(values: any[]) {
   if (tests.boolean > 0.8) return "boolean";
   if (tests.integer > 0.8) return "integer";
   if (tests.number > 0.8) return "number";
-  if (tests.date > 0.6) return "date";
+  if (tests.date > 0.6) return "date"; // date parsing is fuzzy
   return "string";
 }
 
-// ========================= Export helpers =========================
-function downloadBlob(content: any, filename: string, contentType: string) {
-  const blob = new Blob([content], { type: contentType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a"); a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url);
-}
+// ===== Download helpers =====
+function downloadBlob(content: any, filename: string, contentType: string) { const blob = new Blob([content], { type: contentType }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url); }
 function exportAsCSV(rows: any[], filename = "cleaned.csv") { const csv = Papa.unparse(rows, { quotes: false }); downloadBlob(csv, filename, "text/csv;charset=utf-8;"); }
 function exportAsXLSX(rows: any[], filename = "cleaned.xlsx") { const ws = XLSX.utils.json_to_sheet(rows); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Sheet1"); XLSX.writeFile(wb, filename); }
 function importJSON(file: File, onData: (data: any) => void) { const reader = new FileReader(); reader.onload = (e: any) => { try { const data = JSON.parse(e.target.result); onData(data); } catch { alert("Invalid JSON"); } }; reader.readAsText(file); }
 
-// ========================= Rule Execution =========================
-function runBuiltinRule(rule: RuleInstance, value: any) {
+// ===== Rule execution =====
+function runRuleOnValue(rule: RuleInstance, value: any, column: string, params: any) {
   const v0 = value; const vStr = asString(value);
   switch (rule.id) {
     case 'required': { if (isEmpty(v0)) return { issue: 'Empty required value', after: v0 }; return { ok: true, after: v0 }; }
@@ -182,59 +133,54 @@ function runBuiltinRule(rule: RuleInstance, value: any) {
     case 'emailFormat': { if (!isEmpty(v0) && !looksLikeEmail(v0)) return { issue: 'Invalid email format', after: v0 }; return { ok: true, after: v0 }; }
     case 'urlFormat': { if (!isEmpty(v0) && !looksLikeURL(v0)) return { issue: 'Invalid URL format', after: v0 }; return { ok: true, after: v0 }; }
     case 'numericCast': { if (isEmpty(v0)) return { ok: true, after: v0 }; const s = vStr.replace(/,/g, ''); const n = Number(s); if (Number.isNaN(n)) return { issue: 'Cannot cast to number', after: v0 }; return { issue: v0 !== n ? 'Casted to number' : undefined, after: n }; }
-    case 'numberRange': { if (isEmpty(v0)) return { ok: true, after: v0 }; const n = typeof v0 === 'number' ? v0 : Number(vStr.replace(/,/g, '')); if (Number.isNaN(n)) return { issue: 'Not a number', after: v0 }; const { min, max } = rule.params || {}; if (min !== undefined && n < Number(min)) return { issue: `Below min ${min}`, after: v0 }; if (max !== undefined && n > Number(max)) return { issue: `Above max ${max}`, after: v0 }; return { ok: true, after: v0 }; }
+    case 'numberRange': { if (isEmpty(v0)) return { ok: true, after: v0 }; const n = typeof v0 === 'number' ? v0 : Number(vStr.replace(/,/g, '')); if (Number.isNaN(n)) return { issue: 'Not a number', after: v0 }; const { min, max } = params || {}; if (min !== undefined && n < Number(min)) return { issue: `Below min ${min}`, after: v0 }; if (max !== undefined && n > Number(max)) return { issue: `Above max ${max}`, after: v0 }; return { ok: true, after: v0 }; }
     case 'dateParse': { if (isEmpty(v0)) return { ok: true, after: v0 }; const d = dayjs(v0); if (!d.isValid()) return { issue: 'Unparseable date', after: v0 }; const after = d.format('YYYY-MM-DD'); if (after !== v0) return { issue: 'Reformatted date', after }; return { ok: true, after }; }
     case 'unique': { return { ok: true, after: v0 }; }
-    case 'regex': { const { pattern, flags } = rule.params || {}; if (!pattern) return { ok: true, after: v0 }; try { const re = new RegExp(pattern, flags || undefined); if (!isEmpty(v0) && !re.test(asString(v0))) return { issue: `Does not match /${pattern}/${flags||''}`, after: v0 }; return { ok: true, after: v0 }; } catch { return { issue: 'Bad regex pattern', after: v0 }; } }
+    case 'regex': { const { pattern, flags } = params || {}; if (!pattern) return { ok: true, after: v0 }; try { const re = new RegExp(pattern, flags || undefined); if (!isEmpty(v0) && !re.test(asString(v0))) return { issue: `Does not match /${pattern}/${flags||''}`, after: v0 }; return { ok: true, after: v0 }; } catch { return { issue: 'Bad regex pattern', after: v0 }; } }
     default: return { ok: true, after: v0 };
   }
 }
 
-function runCustomRule(rule: RuleInstance & { template?: string }, value: any) {
-  const v0 = value; const vStr = asString(value);
-  const p = rule.params || {};
-  switch (rule.template) {
-    case 'replace': {
-      if (!p.find) return { ok: true, after: v0 };
-      if (String(p.useRegex).toLowerCase() === 'true') {
-        try { const re = new RegExp(p.find, p.flags || undefined); const after = vStr.replace(re, p.replace || ''); if (after !== v0) return { issue: 'Replaced by regex', after }; } catch { return { issue: 'Bad regex pattern', after: v0 }; }
-      } else {
-        const after = vStr.split(p.find).join(p.replace || ''); if (after !== v0) return { issue: 'Replaced substring', after }; 
-      }
-      return { ok: true, after: v0 };
-    }
-    case 'prefix': { if (!p.value) return { ok: true, after: v0 }; const after = `${p.value}${vStr}`; if (after !== v0) return { issue: 'Added prefix', after }; return { ok: true, after }; }
-    case 'suffix': { if (!p.value) return { ok: true, after: v0 }; const after = `${vStr}${p.value}`; if (after !== v0) return { issue: 'Added suffix', after }; return { ok: true, after }; }
-    case 'stripChars': { if (!p.chars) return { ok: true, after: v0 }; const re = new RegExp(`[${p.chars.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}]`, 'g'); const after = vStr.replace(re, ''); if (after !== v0) return { issue: 'Stripped characters', after }; return { ok: true, after }; }
-    case 'padLeft': { const len = Number(p.length||0); if (!len) return { ok: true, after: v0 }; const ch = (p.char||'0')[0]; const after = vStr.padStart(len, ch); if (after !== v0) return { issue: 'Padded left', after }; return { ok: true, after }; }
-    case 'padRight': { const len = Number(p.length||0); if (!len) return { ok: true, after: v0 }; const ch = (p.char||'0')[0]; const after = vStr.padEnd(len, ch); if (after !== v0) return { issue: 'Padded right', after }; return { ok: true, after }; }
-    case 'mapValues': { if (!p.mapJson) return { ok: true, after: v0 }; try { const m = JSON.parse(p.mapJson||'{}'); const key = vStr in m ? vStr : (String(v0) in m ? String(v0) : null); if (key !== null) { const after = m[key]; if (after !== v0) return { issue: 'Mapped value', after }; } return { ok: true, after: v0 }; } catch { return { issue: 'Bad mapping JSON', after: v0 }; }
-    }
-    case 'regexValidate': { if (!p.pattern) return { ok: true, after: v0 }; try { const re = new RegExp(p.pattern, p.flags || undefined); if (!isEmpty(v0) && !re.test(vStr)) return { issue: 'Regex validation failed', after: v0 }; return { ok: true, after: v0 }; } catch { return { issue: 'Bad regex pattern', after: v0 }; }
-    }
-    default: return { ok: true, after: v0 };
-  }
-}
-
-function runRulesOnCell(rulesForCol: RuleInstance[], value: any, getRuleDef: (id: string) => RuleDef | undefined) {
+function runRulesOnCell(rulesForCol: RuleInstance[], value: any, column: string) {
   let after = value; const cellIssues: any[] = [];
-  for (const r of rulesForCol) {
-    const def = getRuleDef(r.id);
-    let res;
-    if (def?.builtin) res = runBuiltinRule(r, after);
-    else res = runCustomRule({ ...r, template: def?.template }, after);
-    if (res?.issue) cellIssues.push({ ruleId: r.id, message: res.issue, before: after, after: res.after });
-    after = res?.after;
-  }
+  for (const r of rulesForCol) { const res = runRuleOnValue(r, after, column, r.params); if (res.issue) cellIssues.push({ ruleId: r.id, message: res.issue, before: after, after: res.after }); after = res.after; }
   return { after, cellIssues };
 }
 
 function computeUniqueIssues(data: any[], column: string) { const seen = new Set(); const dups = new Set(); data.forEach((row) => { const key = JSON.stringify(row[column]); if (seen.has(key)) dups.add(key); else seen.add(key); }); return { isDup: (v: any) => dups.has(JSON.stringify(v)) }; }
 
-// ========================= UI Primitives =========================
-function Pill({ children, tone = "gray" }: { children: React.ReactNode, tone?: "gray" | "indigo" }) { const tones = { gray: "bg-gray-100 text-gray-700", indigo: "bg-indigo-50 text-indigo-700" }; return <span className={`px-2 py-1 rounded-full text-xs ${tones[tone]}`}>{children}</span>; }
+// ===== LocalStorage for packages & rule visibility =====
+const PKG_KEY = "dataCleaner_rulePackages_v2";
+const HIDDEN_RULES_KEY = "dataCleaner_hiddenRules_v1";
+const loadPkgs = (): Package[] => { try { return JSON.parse(localStorage.getItem(PKG_KEY) || "[]"); } catch { return []; } };
+const savePkgs = (v: Package[]) => localStorage.setItem(PKG_KEY, JSON.stringify(v));
+const loadHidden = (): string[] => { try { return JSON.parse(localStorage.getItem(HIDDEN_RULES_KEY) || "[]"); } catch { return []; } };
+const saveHidden = (v: string[]) => localStorage.setItem(HIDDEN_RULES_KEY, JSON.stringify(v));
 
-function RulePill({ rule, def, onRemove, onParamChange }: { rule: RuleInstance, def: RuleDef, onRemove: () => void, onParamChange: (key: string, value: any) => void }) {
+// ===== Row Policies & Dedupe state (foundation) =====
+const DEFAULT_DROP_RULES = { required: true, emailFormat: false, urlFormat: false, numberRange: false, regex: false };
+
+// Keyed dedupe helper (Part 2 will use this)
+function dedupeRows(rows: any[], keyCols: string[], keep = 'first', caseInsensitive = false) {
+  if (!keyCols.length) return { kept: rows, removed: [] };
+  const seen = new Map();
+  const removed: any[] = [];
+  const norm = (v: any) => (caseInsensitive && typeof v === 'string') ? v.toLowerCase() : v;
+  const keyFor = (row: any) => JSON.stringify(keyCols.map((c) => norm(row[c])));
+  if (keep === 'first') {
+    const kept: any[] = [];
+    rows.forEach((row, idx) => { const k = keyFor(row); if (!seen.has(k)) { seen.set(k, kept.length); kept.push(row); } else { removed.push({ type: 'dedupe', keep: 'first', originalIndex: idx, key: k }); } });
+    return { kept, removed };
+  }
+  for (let idx = 0; idx < rows.length; idx++) { const k = keyFor(rows[idx]); seen.set(k, idx); }
+  const lastIndex = new Set(Array.from(seen.values()));
+  const kept: any[] = []; rows.forEach((row, idx) => { const keepIt = lastIndex.has(idx); if (keepIt) kept.push(row); else removed.push({ type: 'dedupe', keep: 'last', originalIndex: idx, key: keyFor(row) }); });
+  return { kept, removed };
+}
+
+// ===== UI widgets =====
+function RulePill({ rule, onRemove, onParamChange }: { rule: RuleInstance; onRemove: () => void; onParamChange: (key: string, value: any) => void; }) {
+  const def = RULES_REGISTRY.find((r) => r.id === rule.id);
   return (
     <div className="flex items-center gap-2 px-2 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
       <span className="text-xs font-medium">{def?.name || rule.id}</span>
@@ -244,23 +190,23 @@ function RulePill({ rule, def, onRemove, onParamChange }: { rule: RuleInstance, 
             <label key={p.key} className="text-[10px] text-indigo-900/80">
               {p.label}:{" "}
               <input
-                className="border rounded px-1 py-0.5 text-[10px] w-24"
-                type={p.type === "number" ? "number" : p.type === 'boolean' ? 'text' : "text"}
+                className="border rounded px-1 py-0.5 text-[10px] w-20"
+                type={p.type === "number" ? "number" : "text"}
                 value={rule.params?.[p.key] ?? ""}
-                onChange={(e) => onParamChange(p.key, e.target.value)}
+                onChange={(e) => onParamChange?.(p.key, e.target.value)}
                 placeholder={p.optional ? "(opt)" : ""}
               />
             </label>
           ))}
         </div>
       ) : null}
-      <button onClick={onRemove} className="text-xs text-indigo-900/60 hover:text-red-600" aria-label="Remove rule">×</button>
+      <button onClick={onRemove} aria-label="Remove" className="text-xs text-indigo-900/60 hover:text-red-600">×</button>
     </div>
   );
 }
 
-function RuleAdder({ colType, rulesRegistry, hiddenRuleIds = [], onAdd }: { colType: string, rulesRegistry: RuleDef[], hiddenRuleIds: string[], onAdd: (id: string) => void }) {
-  const options = rulesRegistry.filter((r) => r.appliesTo.includes(colType) && !hiddenRuleIds.includes(r.id));
+function RuleAdder({ colType, hiddenRuleIds = [], onAdd }: { colType: string; hiddenRuleIds: string[]; onAdd: (ruleId: string) => void; }) {
+  const options = RULES_REGISTRY.filter((r) => r.appliesTo.includes(colType) && !hiddenRuleIds.includes(r.id));
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const filtered = options.filter((o) => o.name.toLowerCase().includes(search.toLowerCase()));
@@ -272,9 +218,57 @@ function RuleAdder({ colType, rulesRegistry, hiddenRuleIds = [], onAdd }: { colT
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search rules..." className="w-full border rounded-lg px-2 py-1 text-sm" />
           <div className="max-h-64 overflow-auto mt-2">
             {filtered.map((o) => (
-              <button key={o.id} onClick={() => { onAdd(o.id); setOpen(false); }} className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-gray-50 text-sm">{o.name}{!o.builtin && <span className="ml-2 text-[10px] text-indigo-600">(custom)</span>}</button>
+              <button key={o.id} onClick={() => { onAdd(o.id); setOpen(false); }} className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-gray-50 text-sm">{o.name}</button>
             ))}
             {filtered.length === 0 && (<div className="text-xs text-gray-500 px-2 py-1">No rules for '{colType}'</div>)}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete, onManage }: { packages: Package[]; onCreate: (name: string) => void; onApply: (name: string) => void; onApplySubset: (name: string, ruleIds: string[]) => void; onDelete: (name: string) => void; onManage: () => void; }) {
+  const [pkgName, setPkgName] = useState("");
+  const [selected, setSelected] = useState("");
+  const [showSubset, setShowSubset] = useState(false);
+  const pkg = packages.find((p) => p.name === selected);
+  const [subset, setSubset] = useState(new Set<string>());
+  useEffect(() => { if (pkg) setSubset(new Set(pkg.rules.map((r) => r.id))); }, [selected, pkg]);
+  const toggleSubset = (id: string) => setSubset((prev) => { const next = new Set(Array.from(prev)); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+
+  return (
+    <div className="flex items-center gap-2">
+      <input value={pkgName} onChange={(e) => setPkgName(e.target.value)} placeholder="New package name" className="border rounded-lg px-2 py-1 text-sm" />
+      <button onClick={() => { if (pkgName.trim()) { onCreate(pkgName.trim()); setPkgName(""); } }} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Save as Package</button>
+
+      <select value={selected} onChange={(e) => setSelected(e.target.value)} className="border rounded-lg px-2 py-1 text-sm">
+        <option value="">Select package</option>
+        {packages.map((p) => (<option key={p.name} value={p.name}>{p.name}</option>))}
+      </select>
+      <button onClick={() => selected && onApply(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply</button>
+      <button onClick={() => selected && setShowSubset(true)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply some…</button>
+      <button onClick={() => selected && onDelete(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50 text-red-600">Delete</button>
+      {onManage && <button onClick={onManage} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Manage</button>}
+
+      {showSubset && pkg && (
+        <div className="fixed inset-0 z-30 bg-black/30 grid place-items-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-4">
+            <div className="flex items-center justify-between mb-2">
+              <div className="font-semibold">Apply some rules from: {pkg.name}</div>
+              <button onClick={() => setShowSubset(false)} className="px-2 py-1 rounded-lg border">Close</button>
+            </div>
+            <div className="max-h-80 overflow-auto space-y-1">
+              {pkg.rules.map((r) => (
+                <label key={r.id} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={subset.has(r.id)} onChange={() => toggleSubset(r.id)} />
+                  <span className="font-medium">{r.id}</span>
+                </label>
+              ))}
+            </div>
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button onClick={() => { onApplySubset && onApplySubset(pkg.name, Array.from(subset)); setShowSubset(false); }} className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white">Apply selected</button>
+            </div>
           </div>
         </div>
       )}
@@ -336,218 +330,16 @@ function IssuesTable({ issues }: { issues: Issue[] }) {
           </tbody>
         </table>
       </div>
-      <div className="text-xs text-gray-500 mt-2">Showing up to 2,000 issues here for performance. Export the full report for everything.</div>
+      <div className="text-xs text-gray-500 mt-2">Showing up to 2,000 issues here for performance.</div>
     </div>
   );
 }
 
 function exportIssuesCSV(issues: Issue[]) { const rows = (issues||[]).map((i) => ({ Row: i.rowIndex, Column: i.column, Rule: i.ruleId, Issue: i.message, Before: i.before, Suggested: i.after })); exportAsCSV(rows, "issues.csv"); }
 
-// ========================= Manage Panels =========================
-function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete, onManage }: { packages: Package[], onCreate: (name: string) => void, onApply: (name: string) => void, onApplySubset: (name: string, ruleIds: string[]) => void, onDelete: (name: string) => void, onManage?: () => void }) {
-  const [pkgName, setPkgName] = useState("");
-  const [selected, setSelected] = useState("");
-  const [showSubset, setShowSubset] = useState(false);
-  const pkg = packages.find((p) => p.name === selected);
-  const [subset, setSubset] = useState(new Set<string>());
-  useEffect(() => { if (pkg) setSubset(new Set(pkg.rules.map((r) => r.id))); }, [selected, pkg]);
-  const toggleSubset = (id: string) => setSubset((prev) => { const next = new Set(Array.from(prev)); if (next.has(id)) next.delete(id); else next.add(id); return next; });
-
-  return (
-    <div className="flex items-center gap-2">
-      <input value={pkgName} onChange={(e) => setPkgName(e.target.value)} placeholder="New package name" className="border rounded-lg px-2 py-1 text-sm" />
-      <button onClick={() => { if (pkgName.trim()) { onCreate(pkgName.trim()); setPkgName(""); } }} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Save as Package</button>
-
-      <select value={selected} onChange={(e) => setSelected(e.target.value)} className="border rounded-lg px-2 py-1 text-sm">
-        <option value="">Select package</option>
-        {packages.map((p) => (<option key={p.name} value={p.name}>{p.name} v{p.version||'1.0.0'}</option>))}
-      </select>
-      <button onClick={() => selected && onApply(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply</button>
-      <button onClick={() => selected && setShowSubset(true)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply some…</button>
-      <button onClick={() => selected && onDelete(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50 text-red-600">Delete</button>
-      {onManage && <button onClick={onManage} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Manage</button>}
-
-      {showSubset && pkg && (
-        <div className="fixed inset-0 z-30 bg-black/30 grid place-items-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-4">
-            <div className="flex items-center justify-between mb-2">
-              <div className="font-semibold">Apply some rules from: {pkg.name}</div>
-              <button onClick={() => setShowSubset(false)} className="px-2 py-1 rounded-lg border">Close</button>
-            </div>
-            <div className="max-h-80 overflow-auto space-y-1">
-              {pkg.rules.map((r) => (
-                <label key={r.id} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={subset.has(r.id)} onChange={() => toggleSubset(r.id)} />
-                  <span className="font-medium">{r.id}</span>
-                </label>
-              ))}
-            </div>
-            <div className="mt-3 flex items-center justify-end gap-2">
-              <button onClick={() => { onApplySubset && onApplySubset(pkg.name, Array.from(subset)); setShowSubset(false); }} className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white">Apply selected</button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function VersionBadge({ v }: { v: string }) { return <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-gray-100">v{v||'1.0.0'}</span>; }
-
-function bumpSemver(v = '1.0.0', type = 'patch') {
-  const [maj, min, pat] = v.split('.').map((n) => parseInt(n||'0', 10));
-  if (type === 'major') return `${maj+1}.0.0`;
-  if (type === 'minor') return `${maj}.${min+1}.0`;
-  return `${maj}.${min}.${(pat||0)+1}`;
-}
-
-function ManagePanel({ rulesRegistry, setRulesRegistry }: { rulesRegistry: RuleDef[], setRulesRegistry: (rules: RuleDef[]) => void }) {
-  const [packages, setPackages] = useState<Package[]>([]);
-  const [hiddenRuleIds, setHiddenRuleIds] = useState<string[]>([]);
-  const [customRules, setCustomRules] = useState<RuleDef[]>([]);
-
-  useEffect(() => {
-    const old = loadLS(PKG_KEY, []);
-    setPackages(old.map((p: any) => ({ ...p, version: p.version || '1.0.0', history: p.history || [] })));
-    setHiddenRuleIds(loadLS(HIDDEN_RULES_KEY, []));
-    setCustomRules(loadLS(CUSTOM_RULES_KEY, []));
-  }, []);
-
-
-  // Keep registry in sync with custom rules
-  useEffect(() => { setRulesRegistry([ ...BUILTIN_RULES, ...customRules ]); }, [customRules, setRulesRegistry]);
-
-  // Save side‑effects
-  useEffect(() => { saveLS(PKG_KEY, packages); }, [packages]);
-  useEffect(() => { saveLS(HIDDEN_RULES_KEY, hiddenRuleIds); }, [hiddenRuleIds]);
-  useEffect(() => { saveLS(CUSTOM_RULES_KEY, customRules); }, [customRules]);
-
-  // ----- Packages UI -----
-  function exportPkgs() { downloadBlob(JSON.stringify(packages, null, 2), 'packages.json', 'application/json'); }
-  function importPkgs(file: File) { importJSON(file, (data) => { if (Array.isArray(data)) setPackages(data); else alert('Invalid package file'); }); }
-  function deletePkg(name: string) { setPackages((prev: Package[]) => prev.filter((p) => p.name !== name)); }
-  function bump(name: string, type: 'patch' | 'minor' | 'major') {
-    setPackages((prev: Package[]) => prev.map((p) => {
-      if (p.name !== name) return p;
-      const nextV = bumpSemver(p.version, type);
-      const entry = { version: nextV, ts: Date.now(), rules: p.rules };
-      return { ...p, version: nextV, history: [...(p.history||[]), entry] };
-    }));
-  }
-  function rollback(name: string, toVersion: string) {
-    setPackages((prev: Package[]) => prev.map((p) => {
-      if (p.name !== name) return p;
-      const target = (p.history||[]).find((h) => String(h.version) === String(toVersion));
-      if (!target) return p;
-      return { ...p, version: target.version, rules: target.rules, history: p.history };
-    }));
-  }
-
-  // ----- Custom Rules UI -----
-  const [draft, setDraft] = useState({ id: '', name: '', template: CUSTOM_TEMPLATES[0].template, appliesTo: ['string'], isTransform: true, params: {} });
-
-  function addCustomRule() {
-    const tpl = CUSTOM_TEMPLATES.find((t) => t.template === draft.template);
-    if (!draft.id || !draft.name || !tpl) return alert('Fill in ID, Name, Template');
-    if (!draft.id.startsWith('custom:')) return alert("Custom rule id must start with 'custom:'");
-    const def: RuleDef = { id: draft.id, name: draft.name, template: tpl.template, appliesTo: draft.appliesTo, params: tpl.params, isTransform: tpl.kind === 'transform', builtin: false };
-    if (customRules.some((r) => r.id === def.id)) return alert('ID already exists');
-    setCustomRules((prev) => [...prev, def]);
-    setDraft({ id: '', name: '', template: CUSTOM_TEMPLATES[0].template, appliesTo: ['string'], isTransform: true, params: {} });
-  }
-  function removeCustomRule(id: string) { setCustomRules((prev) => prev.filter((r) => r.id !== id)); }
-
-  return (
-    <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-      {/* Packages */}
-      <section className="border rounded-2xl p-4 bg-white xl:col-span-2">
-        <div className="flex items-center justify-between mb-2">
-          <div className="font-medium">Packages</div>
-          <div className="flex items-center gap-2">
-            <button onClick={exportPkgs} className="px-3 py-1.5 rounded-xl border">Export JSON</button>
-            <label className="px-3 py-1.5 rounded-xl border cursor-pointer">Import JSON
-              <input type="file" accept="application/json" className="hidden" onChange={(e) => e.target.files?.[0] && importPkgs(e.target.files[0])} />
-            </label>
-          </div>
-        </div>
-        <ul className="space-y-2 max-h-96 overflow-auto">
-          {packages.map((p) => (
-            <li key={p.name} className="p-3 border rounded-xl">
-              <div className="flex items-center justify-between">
-                <div className="font-medium">{p.name}<VersionBadge v={p.version} /></div>
-                <div className="flex items-center gap-2">
-                  <button onClick={() => bump(p.name, 'patch')} className="px-2 py-1 text-xs rounded-lg border">Bump patch</button>
-                  <button onClick={() => bump(p.name, 'minor')} className="px-2 py-1 text-xs rounded-lg border">Bump minor</button>
-                  <button onClick={() => bump(p.name, 'major')} className="px-2 py-1 text-xs rounded-lg border">Bump major</button>
-                  <button onClick={() => deletePkg(p.name)} className="px-2 py-1 text-xs rounded-lg border text-red-600">Delete</button>
-                </div>
-              </div>
-              {(p.history && p.history.length > 0) && (
-                <div className="mt-2 text-xs">
-                  <div className="mb-1 text-gray-600">History:</div>
-                  <div className="flex flex-wrap gap-2">
-                    {p.history.map((h) => (
-                      <button key={h.version} onClick={() => rollback(p.name, h.version)} className="px-2 py-1 rounded-lg border">Rollback to v{h.version}</button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {/* Rule visibility & Custom rules */}
-      <section className="border rounded-2xl p-4 bg-white">
-        <div className="font-medium mb-2">Rule visibility (components)</div>
-        <div className="text-xs text-gray-500 mb-2">Toggle which rules appear in the "+ Add rule" menu.</div>
-        <div className="flex flex-col gap-1 max-h-56 overflow-auto mb-4">
-          {rulesRegistry.map((r) => (
-            <label key={r.id} className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={!hiddenRuleIds.includes(r.id)} onChange={(e) => {
-                const next = e.target.checked ? hiddenRuleIds.filter((id) => id !== r.id) : [...new Set([...hiddenRuleIds, r.id])];
-                setHiddenRuleIds(next);
-              }} />
-              <span className="font-medium">{r.name}</span>
-              <span className="text-xs text-gray-500">({r.id}) {r.builtin ? '' : 'custom'}</span>
-            </label>
-          ))}
-        </div>
-
-        <div className="font-medium mb-2">Custom rules</div>
-        <div className="text-xs text-gray-500 mb-2">Create safe, parameterized rules (no code execution).</div>
-        <div className="space-y-2 mb-3">
-          <input value={draft.id} onChange={(e) => setDraft((d)=>({...d, id: e.target.value}))} placeholder="custom:id (must start with custom:)" className="border rounded-lg px-2 py-1 w-full text-sm" />
-          <input value={draft.name} onChange={(e) => setDraft((d)=>({...d, name: e.target.value}))} placeholder="Rule name" className="border rounded-lg px-2 py-1 w-full text-sm" />
-          <select value={draft.template} onChange={(e)=> setDraft((d)=>({...d, template: e.target.value}))} className="border rounded-lg px-2 py-1 w-full text-sm">
-            {CUSTOM_TEMPLATES.map((t)=> (<option key={t.template} value={t.template}>{t.label}</option>))}
-          </select>
-          <div className="flex flex-wrap gap-2">
-            {DATA_TYPES.map((dt)=> (
-              <label key={dt} className="text-xs flex items-center gap-1 border rounded-lg px-2 py-1">
-                <input type="checkbox" checked={(draft.appliesTo as string[]).includes(dt)} onChange={(e)=> setDraft((d)=> ({...d, appliesTo: e.target.checked ? Array.from(new Set([...d.appliesTo, dt])) : d.appliesTo.filter((x: string)=> x!==dt) }))} />
-                {dt}
-              </label>
-            ))}
-          </div>
-          <button onClick={addCustomRule} className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white">Add custom rule</button>
-        </div>
-
-        <ul className="space-y-2 max-h-44 overflow-auto">
-          {customRules.map((r)=> (
-            <li key={r.id} className="p-2 border rounded-xl flex items-center justify-between">
-              <div className="text-sm"><span className="font-medium">{r.name}</span> <span className="text-gray-500">({r.id})</span> <Pill tone="indigo">{r.template}</Pill></div>
-              <button onClick={()=> removeCustomRule(r.id)} className="px-2 py-1 text-xs rounded-lg border text-red-600">Delete</button>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </div>
-  );
-}
-
-// ========================= Main App =========================
-export default function DataCleaner_Batch5() {
+// ===== Main Component (Part 1 foundation) =====
+export default function DataCleaner_Batch6_Part1() {
+  // Core state
   const [step, setStep] = useState(1);
   const [fileMeta, setFileMeta] = useState<{name: string, type: string} | null>(null);
   const [rawRows, setRawRows] = useState<any[]>([]);
@@ -556,75 +348,79 @@ export default function DataCleaner_Batch5() {
   const [rulesByCol, setRulesByCol] = useState<{[key: string]: RuleInstance[]}>({});
   const [selection, setSelection] = useState<{[key: string]: boolean}>({});
 
+  // Issues & approval
   const [issues, setIssues] = useState<Issue[]>([]);
   const [approved, setApproved] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [cleanedRows, setCleanedRows] = useState<any[]>([]);
 
+  // Packages & visibility
   const [packages, setPackages] = useState<Package[]>([]);
   const [hiddenRuleIds, setHiddenRuleIds] = useState<string[]>([]);
-  const [rulesRegistry, setRulesRegistry] = useState<RuleDef[]>([]);
 
+  // Row policies
+  const [dropRules, setDropRules] = useState(DEFAULT_DROP_RULES);
+  const [dedupeEnabled, setDedupeEnabled] = useState(false);
+  const [dedupeKeep, setDedupeKeep] = useState('first');
+  const [dedupeCaseInsensitive, setDedupeCaseInsensitive] = useState(false);
+  const [dedupeColumns, setDedupeColumns] = useState<string[]>([]);
+
+  // Seed starter packages if none
   useEffect(() => {
-    // seed starters if none
-    const existing = loadLS(PKG_KEY, []);
-    if (existing.length) {
-      setPackages(existing)
-    } else {
-      const starters: Package[] = [
-        { name: 'Common Text Hygiene', version: '1.0.0', rules: [ { id: 'trim', params:{} }, { id: 'normalizeWhitespace', params:{} }, { id: 'titlecase', params:{} } ], history: [] },
-        { name: 'Email Hygiene', version: '1.0.0', rules: [ { id: 'trim', params:{} }, { id: 'lowercase', params:{} }, { id: 'emailFormat', params:{} }, { id: 'unique', params:{} } ], history: [] },
-        { name: 'Date Standard', version: '1.0.0', rules: [ { id: 'trim', params:{} }, { id: 'dateParse', params:{} } ], history: [] },
-        { name: 'Numeric Standard', version: '1.0.0', rules: [ { id: 'trim', params:{} }, { id: 'numericCast', params:{} }, { id: 'numberRange', params: {} } ], history: [] },
+    setPackages(loadPkgs());
+    setHiddenRuleIds(loadHidden());
+
+    if (!loadPkgs() || loadPkgs().length === 0) {
+      const starters = [
+        { name: "Common Text Hygiene", rules: [ { id: "trim" }, { id: "normalizeWhitespace" }, { id: "titlecase" } ] },
+        { name: "Email Hygiene", rules: [ { id: "trim" }, { id: "lowercase" }, { id: "emailFormat" }, { id: "unique" } ] },
+        { name: "Date Standard", rules: [ { id: "trim" }, { id: "dateParse" } ] },
+        { name: "Numeric Standard", rules: [ { id: "trim" }, { id: "numericCast" }, { id: "numberRange", params: {} } ] },
       ];
-      setPackages(starters);
-      saveLS(PKG_KEY, starters);
+      setPackages(starters); savePkgs(starters);
     }
-    setHiddenRuleIds(loadLS(HIDDEN_RULES_KEY, []));
-    setRulesRegistry([ ...BUILTIN_RULES, ...loadLS(CUSTOM_RULES_KEY, []) ]);
   }, []);
 
-
-  useEffect(() => { saveLS(PKG_KEY, packages); }, [packages]);
-  useEffect(() => { saveLS(HIDDEN_RULES_KEY, hiddenRuleIds); }, [hiddenRuleIds]);
-
-  const rulesById = useMemo(() => Object.fromEntries(rulesRegistry.map((r) => [r.id, r])), [rulesRegistry]);
-  const getRuleDef = (id: string) => rulesById[id];
-
-  // -------- Parsing --------
+  // Parsing
   async function handleFile(file: File | undefined) {
-    if (!file) return; setFileMeta({ name: file.name, type: file.type });
+    if (!file) return;
+    setFileMeta({ name: file.name, type: file.type });
     const name = file.name.toLowerCase();
     if (name.endsWith('.csv')) {
       return new Promise<void>((resolve, reject) => {
-        Papa.parse(file, { header: true, skipEmptyLines: true, complete: (result) => {
-          const rows = result.data as any[]; setRawRows(rows);
-          const cols = Array.from(new Set(rows.flatMap((r) => Object.keys(r)))); setColumns(cols);
-          const typeMap: {[key: string]: string} = {}; cols.forEach((c) => { const values = rows.map((r) => r[c]); typeMap[c] = detectColumnType(values); }); setColTypes(typeMap);
-          const rb: {[key: string]: RuleInstance[]} = {}; cols.forEach((c) => (rb[c] = [])); setRulesByCol(rb); setStep(2); resolve();
-        }, error: (err) => { alert(err?.message || 'Parse error'); reject(err); } });
+        Papa.parse(file, {
+          header: true, skipEmptyLines: true,
+          complete: (result) => {
+            const rows = (result.data as any[]).map((r, idx) => ({ __rowIndex: idx + 2, ...r }));
+            setRawRows(rows);
+            const cols = Array.from(new Set(rows.flatMap((r) => Object.keys(r).filter((k)=> k !== '__rowIndex')))); setColumns(cols);
+            const typeMap: {[key: string]: string} = {}; cols.forEach((c) => { const values = rows.map((r) => r[c]); typeMap[c] = detectColumnType(values); }); setColTypes(typeMap);
+            const rb: {[key: string]: RuleInstance[]} = {}; cols.forEach((c) => (rb[c] = [])); setRulesByCol(rb);
+            setStep(2); resolve();
+          }, error: (err: any) => { alert(err?.message || 'Parse error'); reject(err); },
+        });
       });
     } else if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
       const buf = await file.arrayBuffer(); const wb = XLSX.read(buf, { type: 'array' }); const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(ws, { defval: '' }) as any[]; setRawRows(rows);
-      const cols = Array.from(new Set(rows.flatMap((r) => Object.keys(r)))); setColumns(cols);
+      const rows0: any[] = XLSX.utils.sheet_to_json(ws, { defval: '' });
+      const rows = rows0.map((r, idx) => ({ __rowIndex: idx + 2, ...r }));
+      setRawRows(rows);
+      const cols = Array.from(new Set(rows.flatMap((r) => Object.keys(r).filter((k)=> k !== '__rowIndex')))); setColumns(cols);
       const typeMap: {[key: string]: string} = {}; cols.forEach((c) => { const values = rows.map((r) => r[c]); typeMap[c] = detectColumnType(values); }); setColTypes(typeMap);
       const rb: {[key: string]: RuleInstance[]} = {}; cols.forEach((c) => (rb[c] = [])); setRulesByCol(rb); setStep(2);
     } else { alert('Unsupported file type. Upload CSV or Excel'); }
   }
 
-  // -------- Rules CRUD --------
-  function addRule(col: string, ruleId: string) { const def = getRuleDef(ruleId); if (!def) return; setRulesByCol((prev) => ({ ...prev, [col]: [...(prev[col] || []), { id: ruleId, params: {} }] })); }
+  // Rules CRUD
+  function addRule(col: string, ruleId: string) { const rule = RULES_REGISTRY.find((r) => r.id === ruleId); if (!rule) return; setRulesByCol((prev) => ({ ...prev, [col]: [...(prev[col] || []), { id: rule.id, params: {} }] })); }
   function removeRule(col: string, idx: number) { setRulesByCol((prev) => ({ ...prev, [col]: (prev[col] || []).filter((_, i) => i !== idx) })); }
   function updateRuleParams(col: string, idx: number, key: string, value: any) { setRulesByCol((prev) => { const arr = [...(prev[col] || [])]; arr[idx] = { ...arr[idx], params: { ...(arr[idx].params || {}), [key]: value } }; return { ...prev, [col]: arr }; }); }
 
-  // -------- Packages --------
+  // Packages
   function createPackageFromSelected(name: string) {
-    const colsSelected = Object.keys(selection).filter((c) => selection[c]); if (!colsSelected.length) return alert('Select columns first.');
+    const colsSelected = Object.keys(selection).filter((c) => selection[c]); if (colsSelected.length === 0) return alert('Select columns first.');
     const allRules: RuleInstance[] = []; colsSelected.forEach((c) => { (rulesByCol[c] || []).forEach((r) => allRules.push({ id: r.id, params: r.params || {} })); });
     const unique: RuleInstance[] = []; const seen = new Set();
     allRules.forEach((r) => { const key = r.id + '::' + JSON.stringify(r.params || {}); if (!seen.has(key)) { seen.add(key); unique.push(r); } });
-    const next: Package[] = [ ...packages, { name, version: '1.0.0', rules: unique, history: [] } ]; setPackages(next);
+    const newPkgs = [...packages, { name, rules: unique }]; setPackages(newPkgs); savePkgs(newPkgs);
   }
   function applyPackageToSelected(name: string) {
     const pkg = packages.find((p) => p.name === name); if (!pkg) return;
@@ -637,54 +433,29 @@ export default function DataCleaner_Batch5() {
     const colsSelected = Object.keys(selection).filter((c) => selection[c]); if (!colsSelected.length) return alert('Select columns first.');
     setRulesByCol((prev) => { const copy = { ...prev }; for (const c of colsSelected) { const existing = copy[c] || []; const merged = [...existing]; subset.forEach((r) => { if (!merged.some((m) => m.id === r.id && JSON.stringify(m.params||{}) === JSON.stringify(r.params||{}))) { merged.push({ id: r.id, params: { ...(r.params || {}) } }); } }); copy[c] = merged; } return copy; });
   }
-  function deletePackage(name: string) { setPackages((prev: Package[]) => prev.filter((p) => p.name !== name)); }
+  function deletePackage(name: string) { const newPkgs = packages.filter((p) => p.name !== name); setPackages(newPkgs); savePkgs(newPkgs); }
 
-  // -------- Issues Preview --------
+  // Issues Preview (before cleaning)
   function previewIssues() {
     if (!rawRows.length) return;
     const newIssues: Issue[] = [];
     rawRows.forEach((row, ri) => {
       columns.forEach((col) => {
         const rlist = rulesByCol[col] || []; if (!rlist.length) return;
-        const { cellIssues } = runRulesOnCell(rlist, row[col], getRuleDef);
-        if (cellIssues.length) cellIssues.forEach((ci: any) => newIssues.push({ rowIndex: ri + 2, column: col, ruleId: ci.ruleId, message: ci.message, before: ci.before, after: ci.after }));
+        const { cellIssues } = runRulesOnCell(rlist, row[col], col);
+        if (cellIssues.length) cellIssues.forEach((ci) => newIssues.push({ rowIndex: row.__rowIndex ?? ri + 2, column: col, ruleId: ci.ruleId, message: ci.message, before: ci.before, after: ci.after }));
       });
     });
-    // Unique checks
+    // Unique checks per column
     columns.forEach((col) => {
       const rlist = rulesByCol[col] || []; if (!rlist.some((r) => r.id === 'unique')) return;
       const { isDup } = computeUniqueIssues(rawRows, col);
-      rawRows.forEach((row, ri) => { if (isDup(row[col])) newIssues.push({ rowIndex: ri + 2, column: col, ruleId: 'unique', message: 'Duplicate value in column', before: row[col], after: row[col] }); });
+      rawRows.forEach((row, ri) => { if (isDup(row[col])) newIssues.push({ rowIndex: row.__rowIndex ?? ri + 2, column: col, ruleId: 'unique', message: 'Duplicate value in column', before: row[col], after: row[col] }); });
     });
     setIssues(newIssues); setApproved(false); setStep(3);
   }
 
-  // -------- Cleaning --------
-  function cleanData() {
-    if (!approved) return;
-    setProgress(5);
-    const transformsByCol: {[key: string]: RuleInstance[]} = {}; 
-    for (const col of columns) { 
-      transformsByCol[col] = (rulesByCol[col] || []).filter((r) => !!getRuleDef(r.id)?.isTransform); 
-    }
-    const out = rawRows.map((row) => {
-      const newRow = { ...row };
-      for (const col of columns) {
-        let v = newRow[col];
-        for (const r of (transformsByCol[col] || [])) {
-          const def = getRuleDef(r.id);
-          const res = def?.builtin ? runBuiltinRule(r, v) : runCustomRule({ ...r, template: def?.template }, v);
-          v = res.after;
-        }
-        newRow[col] = v;
-      }
-      return newRow;
-    });
-    setProgress(70);
-    setTimeout(() => { setCleanedRows(out); setProgress(100); setStep(4); }, 300);
-  }
-
-  // -------- Derived --------
+  // Derived stats
   const issueCounts = useMemo(() => { const byCol: {[key: string]: number} = {}; issues.forEach((i) => { byCol[i.column] = (byCol[i.column] || 0) + 1; }); return { total: issues.length, byCol }; }, [issues]);
   const allColumnsSelected = columns.length > 0 && columns.every((c) => selection[c]);
   const toggleSelectAll = (val: boolean) => setSelection(Object.fromEntries(columns.map((c) => [c, val])));
@@ -768,12 +539,12 @@ export default function DataCleaner_Batch5() {
                       <td className="p-3 border-b align-top">
                         <div className="flex flex-wrap gap-2">
                           {(rulesByCol[col] || []).map((r, idx) => (
-                            <RulePill key={col+idx} rule={r} def={getRuleDef(r.id)!} onRemove={() => removeRule(col, idx)} onParamChange={(key, val) => updateRuleParams(col, idx, key, val)} />
+                            <RulePill key={col+idx} rule={r} onRemove={() => removeRule(col, idx)} onParamChange={(key, val) => updateRuleParams(col, idx, key, val)} />
                           ))}
                         </div>
                       </td>
                       <td className="p-3 border-b align-top whitespace-nowrap">
-                        <RuleAdder colType={colTypes[col]} rulesRegistry={rulesRegistry} hiddenRuleIds={hiddenRuleIds} onAdd={(ruleId) => addRule(col, ruleId)} />
+                        <RuleAdder colType={colTypes[col]} hiddenRuleIds={hiddenRuleIds} onAdd={(ruleId) => addRule(col, ruleId)} />
                       </td>
                     </tr>
                   ))}
@@ -791,14 +562,14 @@ export default function DataCleaner_Batch5() {
           </section>
         )}
 
-        {/* Step 3: Review Issues */}
+        {/* Step 3: Review & Policies */}
         {step === 3 && (
           <section className="bg-white rounded-2xl shadow p-6">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">3) Detected Issues Before Cleaning</h2>
+              <h2 className="text-lg font-semibold">3) Detected Issues & Row Policies</h2>
               <div className="flex items-center gap-2">
                 <button onClick={() => setStep(2)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Back to Mapper</button>
-                <button onClick={() => { setApproved(true); cleanData(); }} className="px-4 py-2 rounded-2xl bg-green-600 text-white font-medium shadow hover:bg-green-700">Approve & Clean</button>
+                <button onClick={() => setApproved(true)} className="px-4 py-2 rounded-2xl bg-green-600 text-white font-medium shadow hover:bg-green-700">Approve</button>
               </div>
             </div>
 
@@ -817,61 +588,104 @@ export default function DataCleaner_Batch5() {
 
             <IssuesTable issues={issues} />
 
+            {/* Row Policies */}
+            <div className="mt-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="border rounded-2xl p-4">
+                <div className="font-medium mb-2">Drop rows when these validations fail</div>
+                {['required','emailFormat','urlFormat','numberRange','regex'].map((rid) => (
+                  <label key={rid} className="flex items-center gap-2 text-sm mb-1">
+                    <input type="checkbox" checked={!!dropRules[rid]} onChange={(e)=> setDropRules((dr)=> ({...dr, [rid]: e.target.checked}))} />
+                    <span>{RULES_REGISTRY.find(r=>r.id===rid)?.name}</span>
+                  </label>
+                ))}
+                <div className="text-xs text-gray-500 mt-2">Note: "Unique" is handled via the Dedupe section.</div>
+              </div>
+
+              <div className="border rounded-2xl p-4">
+                <div className="font-medium mb-2">Deduplicate rows</div>
+                <label className="flex items-center gap-2 text-sm mb-2">
+                  <input type="checkbox" checked={dedupeEnabled} onChange={(e)=> setDedupeEnabled(e.target.checked)} /> Enable dedupe
+                </label>
+                {dedupeEnabled && (
+                  <>
+                    <div className="text-sm mb-2">Key columns</div>
+                    <div className="flex flex-wrap gap-2 mb-3">
+                      {columns.map((c)=> (
+                        <label key={c} className="text-xs flex items-center gap-1 border rounded-lg px-2 py-1">
+                          <input type="checkbox" checked={dedupeColumns.includes(c)} onChange={(e)=> setDedupeColumns((arr)=> e.target.checked ? Array.from(new Set([...arr, c])) : arr.filter((x)=> x!==c))} /> {c}
+                        </label>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-4 mb-2 text-sm">
+                      <label className="flex items-center gap-1"><input type="radio" name="keep" checked={dedupeKeep==='first'} onChange={()=> setDedupeKeep('first')} /> Keep first</label>
+                      <label className="flex items-center gap-1"><input type="radio" name="keep" checked={dedupeKeep==='last'} onChange={()=> setDedupeKeep('last')} /> Keep last</label>
+                    </div>
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={dedupeCaseInsensitive} onChange={(e)=> setDedupeCaseInsensitive(e.target.checked)} /> Case‑insensitive keys
+                    </label>
+                  </>
+                )}
+              </div>
+            </div>
+
             <div className="mt-4 flex items-center justify-between">
-              <div className="text-xs text-gray-500">Transforms (trim, case, parse, cast, custom transforms) are applied in order. Validation‑only rules are reported but not auto‑fixed.</div>
+              <div className="text-xs text-gray-500">Transforms (trim/case/parse/cast) will run first in Part 2, then validations & dedupe policies.</div>
               <div className="flex items-center gap-2">
-                <button disabled={!approved} onClick={cleanData} className={`px-4 py-2 rounded-2xl font-medium shadow ${approved? 'bg-indigo-600 text-white hover:bg-indigo-700' : 'bg-gray-200 text-gray-500 cursor-not-allowed'}`}>Start Cleaning</button>
+                <button disabled={!approved} className={`px-4 py-2 rounded-2xl font-medium shadow ${approved? 'bg-gray-300 text-gray-600' : 'bg-gray-200 text-gray-500 cursor-not-allowed'}`}>Start Cleaning (coming in Part 2)</button>
                 <button onClick={() => exportIssuesCSV(issues)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Export Issue Report (CSV)</button>
               </div>
             </div>
           </section>
         )}
 
-        {/* Step 4: Clean & Export */}
+        {/* Step 4 placeholder (filled in Part 2) */}
         {step === 4 && (
           <section className="bg-white rounded-2xl shadow p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">4) Cleaned Data & Export</h2>
-              <button onClick={() => setStep(2)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Back</button>
-            </div>
-
-            <div className="mb-4">
-              <div className="h-3 bg-gray-200 rounded-full overflow-hidden"><div className="h-full bg-indigo-600 transition-all" style={{ width: `${progress}%` }} /></div>
-              <div className="text-xs text-gray-500 mt-1">Progress: {progress}%</div>
-            </div>
-
-            <div className="flex flex-wrap gap-2 mb-4">
-              <button onClick={() => exportAsCSV(cleanedRows)} className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-medium shadow hover:bg-indigo-700">Export Cleaned CSV</button>
-              <button onClick={() => exportAsXLSX(cleanedRows)} className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-medium shadow hover:bg-indigo-700">Export Cleaned Excel</button>
-              <button onClick={() => exportIssuesCSV(issues)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Export Issue Report (CSV)</button>
-            </div>
-
-            <div className="overflow-auto border rounded-2xl max-h-[50vh]">
-              <table className="min-w-full text-xs">
-                <thead className="bg-gray-50 sticky top-0">
-                  <tr>{columns.map((c) => (<th key={c} className="text-left p-2 border-b">{c}</th>))}</tr>
-                </thead>
-                <tbody>
-                  {cleanedRows.slice(0, 200).map((row, idx) => (
-                    <tr key={idx} className={idx % 2 ? 'bg-gray-50' : 'bg-white'}>
-                      {columns.map((c) => (<td key={c} className="p-2 border-b">{String(row[c] ?? "")}</td>))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="text-xs text-gray-500 mt-2">Showing first 200 cleaned rows.</div>
+            <h2 className="text-lg font-semibold mb-2">4) Cleaned Data & Export</h2>
+            <p className="text-sm text-gray-600">This step will be wired up in Part 2 with the cleaning engine, audit log, and export options.</p>
           </section>
         )}
 
-        {/* Step 5: Manage */}
+        {/* Step 5: Manage (packages & rule visibility) */}
         {step === 5 && (
           <section className="bg-white rounded-2xl shadow p-6">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">5) Manage Packages, Visibility & Custom Rules</h2>
+              <h2 className="text-lg font-semibold">5) Manage Packages & Rule Visibility</h2>
               <button onClick={() => setStep(2)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Back to Mapper</button>
             </div>
-            <ManagePanel rulesRegistry={rulesRegistry} setRulesRegistry={setRulesRegistry} />
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="border rounded-2xl p-4">
+                <div className="font-medium mb-2">Packages</div>
+                <div className="flex items-center gap-2 mb-2">
+                  <button onClick={() => downloadBlob(JSON.stringify(packages, null, 2), 'packages.json', 'application/json')} className="px-3 py-1.5 rounded-xl border">Export JSON</button>
+                  <label className="px-3 py-1.5 rounded-xl border cursor-pointer">Import JSON
+                    <input type="file" accept="application/json" className="hidden" onChange={(e) => e.target.files?.[0] && importJSON(e.target.files[0], (data) => { if (Array.isArray(data)) { setPackages(data); savePkgs(data); } else { alert('Invalid package file'); } })} />
+                  </label>
+                </div>
+                <ul className="space-y-2 max-h-72 overflow-auto">
+                  {packages.map((p) => (
+                    <li key={p.name} className="p-2 border rounded-xl flex items-center gap-2">
+                      <input defaultValue={p.name} onBlur={(e) => { const nn = e.target.value.trim(); if (nn && nn !== p.name) { const next = packages.map((x) => x.name === p.name ? { ...x, name: nn } : x); setPackages(next); savePkgs(next); } }} className="border rounded px-2 py-1 text-sm flex-1" />
+                      <button onClick={() => { const next = packages.filter((x) => x.name !== p.name); setPackages(next); savePkgs(next); }} className="px-2 py-1 text-xs rounded-lg border text-red-600">Delete</button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="border rounded-2xl p-4">
+                <div className="font-medium mb-2">Rule visibility (components)</div>
+                <div className="text-xs text-gray-500 mb-2">Toggle which rules appear in the "+ Add rule" menu.</div>
+                <div className="flex flex-col gap-1 max-h-72 overflow-auto">
+                  {RULES_REGISTRY.map((r) => (
+                    <label key={r.id} className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={!hiddenRuleIds.includes(r.id)} onChange={(e) => { const next = e.target.checked ? hiddenRuleIds.filter((id) => id !== r.id) : [...new Set([...hiddenRuleIds, r.id])]; setHiddenRuleIds(next); saveHidden(next); }} />
+                      <span className="font-medium">{r.name}</span>
+                      <span className="text-xs text-gray-500">({r.id})</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
           </section>
         )}
       </main>
