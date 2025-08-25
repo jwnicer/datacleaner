@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import dayjs from "dayjs";
+import { motion } from "framer-motion";
 
 /**
  * Data Cleaner App (No-AI)
@@ -661,18 +662,8 @@ export default function DataCleanerApp() {
               <p className="text-xs text-gray-500">Upload → Map → Review → Clean → Export</p>
             </div>
           </div>
-          <nav className="flex items-center gap-4 text-sm">
-            {STEPS.map((s) => (
-              <button
-                key={s.id}
-                onClick={() => setStep(s.id)}
-                className={`px-3 py-1.5 rounded-xl border ${step===s.id?"bg-indigo-600 text-white border-indigo-600":"bg-white text-gray-700 border-gray-300 hover:bg-gray-100"}`}
-              >
-                {s.id}. {s.name}
-              </button>
-            ))}
-          </nav>
         </div>
+        <Stepper steps={STEPS} step={step} setStep={setStep} />
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6">
@@ -986,31 +977,6 @@ function RuleAdder({ colType, hiddenRuleIds = [], onAdd }: { colType: any, hidde
   );
 }
 
-function RulePill({ rule, onRemove, onParamChange }: { rule: any, onRemove: () => void, onParamChange: (key: string, value: any) => void }) {
-  const def = RULES_REGISTRY.find((r) => r.id === rule.id);
-  return (
-    <div className="flex items-center gap-2 px-2 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
-      <span className="text-xs font-medium">{def?.name || rule.id}</span>
-      {def?.params?.length ? (
-        <div className="flex items-center gap-1">
-          {def.params.map((p: any) => (
-            <label key={p.key} className="text-[10px] text-indigo-900/80">
-              {p.label}: <input
-                className="border rounded px-1 py-0.5 text-[10px] w-20"
-                type={p.type === "number" ? "number" : "text"}
-                value={rule.params?.[p.key] ?? ""}
-                onChange={(e) => onParamChange(p.key, e.target.value)}
-                placeholder={p.optional ? "(opt)" : ""}
-              />
-            </label>
-          ))}
-        </div>
-      ) : null}
-      <button onClick={onRemove} className="text-xs text-indigo-900/60 hover:text-red-600">×</button>
-    </div>
-  );
-}
-
 function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete, onManage }: { packages: any[], onCreate: (name: string) => void, onApply: (name: string) => void, onApplySubset: (name: string, ids: string[]) => void, onDelete: (name: string) => void, onManage: () => void }) {
   const [pkgName, setPkgName] = useState("");
   const [selected, setSelected] = useState("");
@@ -1059,51 +1025,127 @@ function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete,
   );
 }
 
-function IssuesTable({ issues }: { issues: any[] }) {
+function Th({ children }: {children: React.ReactNode}) { 
+  return <th className="text-left p-3 border-b border-gray-200 dark:border-gray-800 font-medium text-gray-700 dark:text-gray-200">{children}</th>; 
+}
+
+
+export function RulePill({ rule, onRemove, onParamChange }: { rule: any, onRemove: ()=>void, onParamChange: (key: string, value: any)=>void }) {
+  const def = (typeof RULES_REGISTRY !== 'undefined') ? RULES_REGISTRY.find((r) => r.id === rule.id) : null;
+  return (
+    <div className="flex items-center gap-2 px-2 py-1 rounded-full bg-indigo-50 dark:bg-indigo-900/30 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800">
+      <span className="text-xs font-medium">{def?.name || rule.id}</span>
+      {def?.params?.length ? (
+        <div className="flex items-center gap-1">
+          {def.params.map((p: any) => (
+            <label key={p.key} className="text-[10px] text-indigo-900/80 dark:text-indigo-200/80">
+              {p.label}:{" "}
+              <input
+                className="border rounded px-1 py-0.5 text-[10px] w-20 bg-white dark:bg-gray-950 border-indigo-200/60 dark:border-indigo-800/60"
+                type={p.type === "number" ? "number" : "text"}
+                value={rule.params?.[p.key] ?? ""}
+                onChange={(e) => onParamChange?.(p.key, e.target.value)}
+                placeholder={p.optional ? "(opt)" : ""}
+              />
+            </label>
+          ))}
+        </div>
+      ) : null}
+      <button
+        onClick={onRemove}
+        aria-label="Remove rule"
+        className="text-xs px-1.5 py-0.5 rounded-md bg-white/50 dark:bg-gray-900/60 hover:bg-red-50 dark:hover:bg-red-900/30 text-indigo-900/60 dark:text-indigo-200/70 border border-indigo-200/60 dark:border-indigo-800/60"
+      >×</button>
+    </div>
+  );
+}
+
+export function IssuesTable({ issues, t = (s:string)=>s, compact = false }: {issues: any[], t?: (s:string)=>string, compact?: boolean}) {
   const [q, setQ] = useState("");
   const [col, setCol] = useState("");
   const [rule, setRule] = useState("");
-  const filtered = issues.filter((i) => {
-    if (q && !String(i.before ?? "").toLowerCase().includes(q.toLowerCase()) && !String(i.after ?? "").toLowerCase().includes(q.toLowerCase())) return false;
-    if (col && i.column !== col) return false;
-    if (rule && i.ruleId !== rule) return false;
-    return true;
-  });
+
+  const filtered = useMemo(() => {
+    const Q = q.trim().toLowerCase();
+    return (issues || []).filter((i) => {
+      if (Q && !String(i.before ?? "").toLowerCase().includes(Q) && !String(i.after ?? "").toLowerCase().includes(Q) && !String(i.message ?? "").toLowerCase().includes(Q)) return false;
+      if (col && i.column !== col) return false;
+      if (rule && i.ruleId !== rule) return false;
+      return true;
+    });
+  }, [issues, q, col, rule]);
+
+  const uniqueCols = useMemo(() => Array.from(new Set((issues||[]).map(i=>i.column))).sort(), [issues]);
+  const uniqueRules = useMemo(() => Array.from(new Set((issues||[]).map(i=>i.ruleId))).sort(), [issues]);
+
   return (
     <div>
-      <div className="flex flex-wrap gap-2 mb-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search value..." className="border rounded-lg px-2 py-1 text-sm" />
-        <input value={col} onChange={(e) => setCol(e.target.value)} placeholder="Filter by column" className="border rounded-lg px-2 py-1 text-sm" />
-        <input value={rule} onChange={(e) => setRule(e.target.value)} placeholder="Filter by rule id" className="border rounded-lg px-2 py-1 text-sm" />
-        <span className="text-sm text-gray-500 self-center">Showing {filtered.length} of {issues.length}</span>
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('searchValue')} className="border rounded-lg px-2 py-1 text-sm bg-white dark:bg-gray-950" />
+        <select value={col} onChange={(e) => setCol(e.target.value)} className="border rounded-lg px-2 py-1 text-sm bg-white dark:bg-gray-950">
+          <option value="">{t('filterByColumn')}</option>
+          {uniqueCols.map((c) => (<option key={c} value={c}>{c}</option>))}
+        </select>
+        <select value={rule} onChange={(e) => setRule(e.target.value)} className="border rounded-lg px-2 py-1 text-sm bg-white dark:bg-gray-950">
+          <option value="">{t('filterByRule')}</option>
+          {uniqueRules.map((r) => (<option key={r} value={r}>{r}</option>))}
+        </select>
+        <span className="text-sm text-gray-500 dark:text-gray-400">{t('showing')} {filtered.length} {t('of')} {(issues||[]).length}</span>
       </div>
-      <div className="overflow-auto border rounded-xl max-h-[50vh]">
-        <table className="min-w-full text-xs">
-          <thead className="bg-gray-50 sticky top-0">
+
+      <div className="overflow-auto border rounded-2xl bg-white dark:bg-gray-900 max-h-[50vh]">
+        <table className={`min-w-full ${compact ? 'text-xs' : 'text-sm'}`}>
+          <thead className="bg-gray-50 dark:bg-gray-800 sticky top-0">
             <tr>
-              <th className="text-left p-2 border-b">Row</th>
-              <th className="text-left p-2 border-b">Column</th>
-              <th className="text-left p-2 border-b">Rule</th>
-              <th className="text-left p-2 border-b">Issue</th>
-              <th className="text-left p-2 border-b">Before</th>
-              <th className="text-left p-2 border-b">Suggested</th>
+              <Th>Row</Th>
+              <Th>{t('column')}</Th>
+              <Th>Rule</Th>
+              <Th>Issue</Th>
+              <Th>Before</Th>
+              <Th>Suggested</Th>
             </tr>
           </thead>
           <tbody>
             {filtered.slice(0, 2000).map((i, idx) => (
-              <tr key={idx} className="odd:bg-white even:bg-gray-50">
-                <td className="p-2 border-b">{i.rowIndex}</td>
-                <td className="p-2 border-b">{i.column}</td>
-                <td className="p-2 border-b">{i.ruleId}</td>
-                <td className="p-2 border-b">{i.message}</td>
-                <td className="p-2 border-b">{String(i.before ?? "")}</td>
-                <td className="p-2 border-b">{String(i.after ?? "")}</td>
+              <tr key={idx} className={idx % 2 ? 'bg-gray-50/70 dark:bg-gray-900/40' : 'bg-white dark:bg-gray-900'}>
+                <td className="p-2 border-b border-gray-200 dark:border-gray-800">{i.rowIndex}</td>
+                <td className="p-2 border-b border-gray-200 dark:border-gray-800">{i.column}</td>
+                <td className="p-2 border-b border-gray-200 dark:border-gray-800">{i.ruleId}</td>
+                <td className="p-2 border-b border-gray-200 dark:border-gray-800">{i.message}</td>
+                <td className="p-2 border-b border-gray-200 dark:border-gray-800">{String(i.before ?? "")}</td>
+                <td className="p-2 border-b border-gray-200 dark:border-gray-800">{String(i.after ?? "")}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div className="text-xs text-gray-500 mt-2">Showing up to 2,000 issues here for performance. Export the full issue report if needed.</div>
+      <div className="text-xs text-gray-500 dark:text-gray-400 mt-2">Showing up to 2,000 rows for performance. Export for the full report.</div>
+    </div>
+  );
+}
+
+export function Stepper({ steps, step, setStep }: {steps: {id: number, name: string}[], step: number, setStep: (step: number)=>void}) {
+  const pct = steps.length > 1 ? ((step - 1) / (steps.length - 1)) * 100 : 0;
+  return (
+    <div className="px-4 border-t border-gray-200/70 dark:border-gray-800/70">
+      <div className="mx-auto max-w-7xl py-2">
+        <div className="relative h-2 bg-gray-200 dark:bg-gray-800 rounded-full overflow-hidden">
+          <motion.div className="absolute left-0 top-0 h-full bg-gradient-to-r from-indigo-600 to-violet-600" initial={{ width: 0 }} animate={{ width: `${pct}%` }} />
+        </div>
+        <div className="mt-3 grid" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0,1fr))` }}>
+          {steps.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => setStep?.(s.id)}
+              className={`group flex items-center gap-2 text-xs sm:text-sm ${step === s.id ? 'text-indigo-600 dark:text-indigo-300' : 'text-gray-600 dark:text-gray-300'}`}
+              aria-current={step === s.id ? 'step' : undefined}
+            >
+              <span className={`grid place-items-center h-6 w-6 rounded-full border ${step >= s.id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-gray-900 border-gray-300 dark:border-gray-700 text-gray-600'}`}>{s.id}</span>
+              <span className="truncate">{s.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
