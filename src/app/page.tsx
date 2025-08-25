@@ -109,6 +109,35 @@ const STRINGS = {
     light: "Light",
     dark: "Dark",
   },
+  da: {
+    title: "Datarenser (Ingen AI)",
+    subtitle: "Upload → Kortlæg → Gennemse → Rens → Eksporter",
+    step1: "Upload",
+    step2: "Kortlægger & Regler",
+    step3: "Gennemse Problemer",
+    step4: "Rens & Eksporter",
+    step5: "Administrer",
+
+    uploadHeader: "1) Upload CSV eller Excel",
+    uploadSub: "Dine data forbliver på din enhed. Behandles lokalt i browseren.",
+
+    mapperHeader: "2) Kortlægger & Typeinferens",
+    datasetSummary: "Datasæt oversigt",
+    rows: "rækker",
+    columns: "kolonner",
+    column: "Kolonne",
+    inferredType: "Infereret Type",
+    override: "Tilsidesæt",
+    previewFirst: "Forhåndsvisning: første 30 rækker",
+    back: "Tilbage",
+    continue: "Fortsæt",
+
+    lang: "Sprog",
+    theme: "Tema",
+    system: "System",
+    light: "Lys",
+    dark: "Mørk",
+  },
 };
 
 // ================= Types & Detection =================
@@ -243,6 +272,7 @@ function LangSelect({ lang, setLang }: { lang: string, setLang: (l: string) => v
         <option value="en">EN</option>
         <option value="es">ES</option>
         <option value="fil">FIL</option>
+        <option value="da">DA</option>
       </select>
     </label>
   );
@@ -259,7 +289,7 @@ export default function DataCleaner_Batch2() {
   const [columns, setColumns] = useState<string[]>([]);
   const [colTypes, setColTypes] = useState<{[key: string]: string}>({}); // {col: type}
 
-  const t = (k: string) => (STRINGS as any)[lang][k] ?? (STRINGS as any).en[k] ?? k;
+  const t = (k: string) => (STRINGS as any)[lang]?.[k] ?? (STRINGS as any).en[k] ?? k;
 
   // theme application
   useEffect(() => {
@@ -430,3 +460,5 @@ export default function DataCleaner_Batch2() {
 }
 
 function Th({ children }: { children: React.ReactNode }) { return <th className="text-left p-3 border-b border-gray-200 dark:border-gray-800 font-medium text-gray-700 dark:text-gray-200">{children}</th>; }
+
+    
