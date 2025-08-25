@@ -632,7 +632,7 @@ export default function DataCleanerApp() {
   }, [issues]);
 
   // --- UI helpers ---
-  const allColumnsSelected = columns.length && columns.every((c) => selection[c]);
+  const allColumnsSelected = columns.length > 0 && columns.every((c) => selection[c]);
   const toggleSelectAll = (val: boolean) => setSelection(Object.fromEntries(columns.map((c) => [c, val])));
 
   const importJSON = (file: File, onData: (data: any) => void) => {
@@ -993,7 +993,7 @@ function RulePill({ rule, onRemove, onParamChange }: { rule: any, onRemove: () =
       <span className="text-xs font-medium">{def?.name || rule.id}</span>
       {def?.params?.length ? (
         <div className="flex items-center gap-1">
-          {def.params.map((p) => (
+          {def.params.map((p: any) => (
             <label key={p.key} className="text-[10px] text-indigo-900/80">
               {p.label}: <input
                 className="border rounded px-1 py-0.5 text-[10px] w-20"
@@ -1017,7 +1017,7 @@ function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete,
   const [showSubset, setShowSubset] = useState(false);
   const pkg = packages.find((p) => p.name === selected);
   const [subset, setSubset] = useState(new Set());
-  useEffect(() => { if (pkg) setSubset(new Set(pkg.rules.map((r: any) => r.id))); }, [selected, pkg]);
+  useEffect(() => { if (pkg) setSubset(new Set(pkg.rules.map((r: any) => r.id))); }, [pkg]);
   const toggleSubset = (id: string) => setSubset((prev) => { const next = new Set(Array.from(prev)); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
   return (
@@ -1027,7 +1027,7 @@ function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete,
 
       <select value={selected} onChange={(e) => setSelected(e.target.value)} className="border rounded-lg px-2 py-1 text-sm">
         <option value="">Select package</option>
-        {packages.map((p) => (<option key={p.name} value={p.name}>{p.name}</option>))}
+        {packages.map((p: any) => (<option key={p.name} value={p.name}>{p.name}</option>))}
       </select>
       <button onClick={() => selected && onApply(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply</button>
       <button onClick={() => selected && setShowSubset(true)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply some…</button>
@@ -1063,7 +1063,7 @@ function IssuesTable({ issues }: { issues: any[] }) {
   const [q, setQ] = useState("");
   const [col, setCol] = useState("");
   const [rule, setRule] = useState("");
-  const filtered = issues.filter((i) => {
+  const filtered = issues.filter((i)_ => {
     if (q && !String(i.before ?? "").toLowerCase().includes(q.toLowerCase()) && !String(i.after ?? "").toLowerCase().includes(q.toLowerCase())) return false;
     if (col && i.column !== col) return false;
     if (rule && i.ruleId !== rule) return false;
