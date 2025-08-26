@@ -6,12 +6,12 @@ import dayjs from "dayjs";
 
 /**
  * Data Cleaner App (No‑AI)
- * Full Excel Export (ALL rows, original order) + Mapper preserved
- * ---------------------------------------------------------------
- * - Exports the entire cleaned dataset (including rows that had no issues)
- * - Keeps original row order
- * - Optional exports for CHANGED rows only (audit)
- * - Preserves your Mapper & Packages UI patterns
+ * Row Rejection Before Cleaning + Full Export (original order)
+ * ------------------------------------------------------------
+ * - NEW: In Review Issues (Step 3) you can select one or multiple rows to "Reject".
+ *        Rejected rows are **excluded from transformations** and exported as originally uploaded.
+ * - Preserves original row order. Exports ALL rows (CSV/XLSX).
+ * - Keeps your Mapper & Packages UI and issue preview.
  */
 
 const STEPS = [
@@ -61,9 +61,8 @@ function detectColumnType(values){ const sample=values.filter((v)=>!isEmpty(v)).
 
 // ===== Downloads =====
 function downloadBlob(content, filename, contentType){ const blob=new Blob([content],{type:contentType}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url); }
-function exportCSV(rows, columns, filename="cleaned.csv"){ const csv=Papa.unparse(rows,{quotes:false, header:true, columns}); downloadBlob(csv,filename,"text/csv;charset=utf-8;"); }
-function exportXLSX(rows, columns, filename="cleaned.xlsx"){ const ws=XLSX.utils.json_to_sheet(rows,{header:columns}); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"Sheet1"); XLSX.utils.sheet_add_aoa(ws,[columns],{origin:"A1"}); // ensure header order
-  XLSX.writeFile(wb,filename); }
+function exportAsCSV(rows, filename="cleaned.csv"){ const csv=Papa.unparse(rows,{quotes:false}); downloadBlob(csv,filename,"text/csv;charset=utf-8;"); }
+function exportAsXLSX(rows, filename="cleaned.xlsx"){ const ws=XLSX.utils.json_to_sheet(rows); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"Sheet1"); XLSX.writeFile(wb,filename); }
 
 // ===== Rules engine =====
 function runRuleOnValue(rule, value, column, params){ const v0=value; const vStr=asString(value); switch(rule.id){
@@ -79,7 +78,7 @@ function runRuleOnValue(rule, value, column, params){ const v0=value; const vStr
   case 'numberRange': { if(isEmpty(v0)) return {ok:true, after:v0}; const n=typeof v0==='number'? v0 : Number(vStr.replace(/,/g,'')); if(Number.isNaN(n)) return {issue:'Not a number', after:v0}; const {min,max}=params||{}; if(min!==undefined && n<Number(min)) return {issue:`Below min ${min}`, after:v0}; if(max!==undefined && n>Number(max)) return {issue:`Above max ${max}`, after:v0}; return {ok:true, after:v0}; }
   case 'dateParse': { if(isEmpty(v0)) return {ok:true, after:v0}; const d=dayjs(v0); if(!d.isValid()) return {issue:'Unparseable date', after:v0}; const after=d.format('YYYY-MM-DD'); return { issue: after!==v0? 'Reformatted date': undefined, after }; }
   case 'unique': { return {ok:true, after:v0}; }
-  case 'regex': { const {pattern,flags}=params||{}; if(!pattern) return {ok:true, after:v0}; try{ const re=new RegExp(pattern,flags||undefined); if(!isEmpty(v0) && !re.test(asString(v0))) return {issue:`Does not match /${pattern}/${flags||''}` , after:v0}; return {ok:true, after:v0}; }catch{ return {issue:'Bad regex pattern', after:v0}; } }
+  case 'regex': { const {pattern,flags}=params||{}; if(!pattern) return {ok:true, after:v0}; try{ const re=new RegExp(pattern,flags||undefined); if(!isEmpty(v0) && !re.test(asString(v0))) return {issue:`Does not match /${pattern}/${flags||''}`, after:v0}; return {ok:true, after:v0}; }catch{ return {issue:'Bad regex pattern', after:v0}; }}
   default: return {ok:true, after:v0}; }
 }
 
@@ -94,7 +93,7 @@ const HIDDEN_RULES_KEY = "dataCleaner_hiddenRules_v1";
 const loadHiddenRuleIds = () => { try { return JSON.parse(localStorage.getItem(HIDDEN_RULES_KEY) || "[]"); } catch { return []; } };
 const saveHiddenRuleIds = (ids) => localStorage.setItem(HIDDEN_RULES_KEY, JSON.stringify(ids));
 
-export default function DataCleanerApp_FullExcel(){
+export default function DataCleanerApp_RowReject(){
   const [step,setStep]=useState(1);
   const [fileMeta,setFileMeta]=useState(null);
   const [rawRows,setRawRows]=useState([]);
@@ -102,19 +101,23 @@ export default function DataCleanerApp_FullExcel(){
   const [colTypes,setColTypes]=useState({});
   const [rulesByCol,setRulesByCol]=useState({});
   const [selection,setSelection]=useState({});
-  const [packages,setPackages]=useState(loadPackages());
-  const [hiddenRuleIds,setHiddenRuleIds]=useState(loadHiddenRuleIds());
+  const [packages,setPackages]=useState([]);
+  const [hiddenRuleIds,setHiddenRuleIds]=useState([]);
 
   const [issues,setIssues]=useState([]);
   const [approved,setApproved]=useState(false);
   const [progress,setProgress]=useState(0);
 
-  // NEW: outputs
-  const [cleanedRows,setCleanedRows]=useState([]);     // FULL cleaned dataset
-  const [changedOnlyRows,setChangedOnlyRows]=useState([]); // Only rows that changed
+  // NEW: row rejection + outputs
+  const [rejectedRows,setRejectedRows]=useState(new Set()); // stores 0-based row indices
+  const [cleanedRows,setCleanedRows]=useState([]);
+  const [changedOnlyRows,setChangedOnlyRows]=useState([]);
   const [changedStats,setChangedStats]=useState({rows:0,cells:0});
 
-  useEffect(()=>{ if(!packages || packages.length===0){ const starters=[
+  useEffect(()=> {
+    setPackages(loadPackages());
+    setHiddenRuleIds(loadHiddenRuleIds());
+    if(!packages || packages.length===0){ const starters=[
     { name: "Common Text Hygiene", rules:[{id:'trim'},{id:'normalizeWhitespace'},{id:'titlecase'}]},
     { name: "Email Hygiene", rules:[{id:'trim'},{id:'lowercase'},{id:'emailFormat'},{id:'unique'}]},
     { name: "Date Standard", rules:[{id:'trim'},{id:'dateParse'}]},
@@ -140,13 +143,24 @@ export default function DataCleanerApp_FullExcel(){
   function deletePackage(name){ const next=packages.filter((p)=> p.name!==name); setPackages(next); savePackages(next); }
 
   // ===== Issues preview =====
-  function previewIssues(){ if(!rawRows.length) return; const newIssues=[]; rawRows.forEach((row,ri)=>{ columns.forEach((col)=>{ const rlist=rulesByCol[col]||[]; if(!rlist.length) return; const {cellIssues}=runRulesOnCell(rlist,row[col],col); if(cellIssues.length) cellIssues.forEach((ci)=> newIssues.push({ rowIndex: ri+2, column: col, ruleId: ci.ruleId, message: ci.message, before: ci.before, after: ci.after })); }); }); columns.forEach((col)=>{ const rlist=rulesByCol[col]||[]; if(!rlist.some((r)=> r.id==='unique')) return; const {isDup}=computeUniqueIssues(rawRows,col); rawRows.forEach((row,ri)=>{ if(isDup(row[col])) newIssues.push({ rowIndex: ri+2, column: col, ruleId:'unique', message:'Duplicate value in column', before: row[col], after: row[col] }); }); }); setIssues(newIssues); setApproved(false); setStep(3); }
+  function previewIssues(){ if(!rawRows.length) return; const newIssues=[]; rawRows.forEach((row,ri)=>{ columns.forEach((col)=>{ const rlist=rulesByCol[col]||[]; if(!rlist.length) return; const {cellIssues}=runRulesOnCell(rlist,row[col],col); if(cellIssues.length) cellIssues.forEach((ci)=> newIssues.push({ rowIndex: ri+2, column: col, ruleId: ci.ruleId, message: ci.message, before: ci.before, after: ci.after })); }); }); columns.forEach((col)=>{ const rlist=rulesByCol[col]||[]; if(!rlist.some((r)=> r.id==='unique')) return; const {isDup}=computeUniqueIssues(rawRows,col); rawRows.forEach((row,ri)=>{ if(isDup(row[col])) newIssues.push({ rowIndex: ri+2, column: col, ruleId:'unique', message:'Duplicate value in column', before: row[col], after: row[col] }); }); }); setIssues(newIssues); setApproved(false); setRejectedRows(new Set()); setStep(3); }
 
-  // ===== CLEAN (ALL rows, preserve order) =====
+  // ===== Row rejection helpers =====
+  const uniqueIssueRowIndices2 = useMemo(()=> Array.from(new Set(issues.map(i=> i.rowIndex))).sort((a,b)=> a-b), [issues]);
+  function toggleRejectRow(rowIndex2){ const idx=rowIndex2-2; setRejectedRows(prev=>{ const next=new Set(prev); if(next.has(idx)) next.delete(idx); else next.add(idx); return next; }); }
+  function rejectAllIssueRows(){ const all = new Set(uniqueIssueRowIndices2.map(r2=> r2-2)); setRejectedRows(all); }
+  function clearRejectedRows(){ setRejectedRows(new Set()); }
+
+  // ===== CLEAN (ALL rows, preserve order; skip rejected) =====
   function cleanData(){ setProgress(5); const transforms={}; for(const col of columns){ transforms[col]=(rulesByCol[col]||[]).filter((r)=> RULES_REGISTRY.find((d)=> d.id===r.id)?.isTransform); }
     const full=[]; const changedOnly=[]; let rChanged=0, cChanged=0;
     for(let ri=0; ri<rawRows.length; ri++){
-      const src=rawRows[ri]; const dst={...src}; let any=false;
+      const src=rawRows[ri];
+      if(rejectedRows.has(ri)){ // keep original row untouched
+        full.push({...src});
+        continue;
+      }
+      const dst={...src}; let any=false;
       for(const col of columns){ let v=dst[col]; for(const r of (transforms[col]||[])){ const res=runRuleOnValue(r,v,col,r.params); if(res.after!==v){ any=true; cChanged++; } v=res.after; } dst[col]=v; }
       full.push(dst); if(any){ rChanged++; changedOnly.push(dst); }
     }
@@ -155,7 +169,7 @@ export default function DataCleanerApp_FullExcel(){
   // ===== Derived issue counts =====
   const issueCounts=useMemo(()=>{ const byCol={}; issues.forEach((i)=>{ byCol[i.column]=(byCol[i.column]||0)+1; }); return { total: issues.length, byCol }; },[issues]);
 
-  const allColumnsSelected = columns.length && columns.every((c)=> selection[c]);
+  const allColumnsSelected = columns.length > 0 && columns.every((c)=> selection[c]);
   const toggleSelectAll = (val) => setSelection(Object.fromEntries(columns.map((c)=> [c,val])));
 
   return (
@@ -165,7 +179,7 @@ export default function DataCleanerApp_FullExcel(){
           <div className="flex items-center gap-3">
             <div className="h-9 w-9 rounded-2xl bg-indigo-600 text-white grid place-items-center font-bold">DC</div>
             <div>
-              <h1 className="text-xl font-semibold">Data Cleaner — Full Excel Export</h1>
+              <h1 className="text-xl font-semibold">Data Cleaner — Row Rejection</h1>
               <p className="text-xs text-gray-500">Upload → Map → Review → Clean → Export</p>
             </div>
           </div>
@@ -203,6 +217,7 @@ export default function DataCleanerApp_FullExcel(){
                   onApply={(name)=> applyPackageToSelected(name)}
                   onApplySubset={(name,ids)=> applyPackageSubsetToSelected(name,ids)}
                   onDelete={(name)=> deletePackage(name)}
+                  onManage={()=> setStep(5)}
                 />
                 <button onClick={()=> previewIssues()} className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-medium shadow hover:bg-indigo-700">Preview Detected Issues</button>
               </div>
@@ -263,6 +278,9 @@ export default function DataCleanerApp_FullExcel(){
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold">3) Detected Issues Before Cleaning</h2>
               <div className="flex items-center gap-2">
+                <div className="px-2 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">Rejected rows: {rejectedRows.size}</div>
+                <button onClick={rejectAllIssueRows} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Reject all rows with issues</button>
+                <button onClick={clearRejectedRows} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Clear rejections</button>
                 <button onClick={()=> setStep(2)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Back to Mapper</button>
                 <button onClick={()=> setApproved(true)} className="px-4 py-2 rounded-2xl bg-green-600 text-white font-medium shadow hover:bg-green-700">Approve</button>
               </div>
@@ -276,10 +294,14 @@ export default function DataCleanerApp_FullExcel(){
               </div>
             </div>
 
-            <IssuesTable issues={issues} />
+            <IssuesTable
+              issues={issues}
+              rejectedRows={rejectedRows}
+              onToggleRow={toggleRejectRow}
+            />
 
             <div className="mt-4 flex items-center justify-between">
-              <div className="text-xs text-gray-500">Only transform rules change data; validations are reported.</div>
+              <div className="text-xs text-gray-500">Only transform rules change data; validations are reported. Rejected rows will be exported untouched.</div>
               <div className="flex items-center gap-2">
                 <button disabled={!approved} onClick={cleanData} className={`px-4 py-2 rounded-2xl font-medium shadow ${approved? 'bg-indigo-600 text-white hover:bg-indigo-700':'bg-gray-200 text-gray-500 cursor-not-allowed'}`}>Start Cleaning</button>
                 <button onClick={()=> exportIssuesCSV(issues)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Export Issue Report (CSV)</button>
@@ -296,6 +318,12 @@ export default function DataCleanerApp_FullExcel(){
               <button onClick={()=> setStep(2)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Back</button>
             </div>
 
+            {rejectedRows.size>0 && (
+              <div className="mb-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm">
+                Note: <b>{rejectedRows.size}</b> row(s) were rejected and exported unchanged.
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
               <div className="p-3 border rounded-2xl text-sm"><div className="text-gray-500">Rows (total)</div><div className="text-xl font-semibold">{cleanedRows.length}</div></div>
               <div className="p-3 border rounded-2xl text-sm"><div className="text-gray-500">Rows changed</div><div className="text-xl font-semibold">{changedStats.rows}</div></div>
@@ -308,12 +336,9 @@ export default function DataCleanerApp_FullExcel(){
             </div>
 
             <div className="flex flex-wrap gap-2 mb-4">
-              {/* FULL dataset exports */}
-              <button onClick={()=> exportCSV(cleanedRows, columns, 'cleaned.csv')} className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-medium shadow hover:bg-indigo-700">Export Cleaned CSV (ALL rows)</button>
-              <button onClick={()=> exportXLSX(cleanedRows, columns, 'cleaned.xlsx')} className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-medium shadow hover:bg-indigo-700">Export Cleaned Excel (ALL rows)</button>
-              {/* Optional: changed-only export */}
-              <button onClick={()=> exportCSV(changedOnlyRows, columns, 'changed_rows.csv')} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Export CHANGED rows (CSV)</button>
-              <button onClick={()=> exportXLSX(changedOnlyRows, columns, 'changed_rows.xlsx')} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Export CHANGED rows (Excel)</button>
+              <button onClick={()=> exportAsCSV(cleanedRows)} className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-medium shadow hover:bg-indigo-700">Export Cleaned CSV (ALL rows)</button>
+              <button onClick={()=> exportAsXLSX(cleanedRows)} className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-medium shadow hover:bg-indigo-700">Export Cleaned Excel (ALL rows)</button>
+              <button onClick={()=> exportAsCSV(changedOnlyRows,'changed_rows.csv')} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Export CHANGED rows (CSV)</button>
             </div>
 
             <div className="overflow-auto border rounded-xl max-h-[50vh]">
@@ -410,7 +435,7 @@ function RulePill({ rule, onRemove, onParamChange }){ const def=RULES_REGISTRY.f
   </div>
 ); }
 
-function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete }){
+function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete, onManage }){
   const [pkgName,setPkgName]=useState("");
   const [selected,setSelected]=useState("");
   const [showSubset,setShowSubset]=useState(false);
@@ -431,6 +456,7 @@ function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete 
       <button onClick={()=> selected && onApply(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply</button>
       <button onClick={()=> selected && setShowSubset(true)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply some…</button>
       <button onClick={()=> selected && onDelete(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50 text-red-600">Delete</button>
+      {onManage && <button onClick={onManage} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Manage</button>}
 
       {showSubset && pkg && (
         <div className="fixed inset-0 z-30 bg-black/30 grid place-items-center p-4">
@@ -457,41 +483,52 @@ function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete 
   );
 }
 
-function IssuesTable({ issues }){ const [q,setQ]=useState(""); const [col,setCol]=useState(""); const [rule,setRule]=useState(""); const filtered=useMemo(()=> (issues||[]).filter((i)=>{ const Q=q.trim().toLowerCase(); if(Q && !String(i.before??"").toLowerCase().includes(Q) && !String(i.after??"").toLowerCase().includes(Q) && !String(i.message??"").toLowerCase().includes(Q)) return false; if(col && i.column!==col) return false; if(rule && i.ruleId!==rule) return false; return true; }),[issues,q,col,rule]); return (
-  <div>
-    <div className="flex flex-wrap gap-2 mb-2">
-      <input value={q} onChange={(e)=> setQ(e.target.value)} placeholder="Search value…" className="border rounded-lg px-2 py-1 text-sm" />
-      <input value={col} onChange={(e)=> setCol(e.target.value)} placeholder="Filter by column" className="border rounded-lg px-2 py-1 text-sm" />
-      <input value={rule} onChange={(e)=> setRule(e.target.value)} placeholder="Filter by rule id" className="border rounded-lg px-2 py-1 text-sm" />
-      <span className="text-sm text-gray-500 self-center">Showing {filtered.length} of {(issues||[]).length}</span>
+function IssuesTable({ issues, rejectedRows, onToggleRow }){
+  const [q,setQ]=useState("");
+  const [col,setCol]=useState("");
+  const [rule,setRule]=useState("");
+  const filtered=useMemo(()=> (issues||[]).filter((i)=>{ const Q=q.trim().toLowerCase(); if(Q && !String(i.before??"").toLowerCase().includes(Q) && !String(i.after??"").toLowerCase().includes(Q) && !String(i.message??"").toLowerCase().includes(Q)) return false; if(col && i.column!==col) return false; if(rule && i.ruleId!==rule) return false; return true; }),[issues,q,col,rule]);
+
+  return (
+    <div>
+      <div className="flex flex-wrap gap-2 mb-2">
+        <input value={q} onChange={(e)=> setQ(e.target.value)} placeholder="Search value…" className="border rounded-lg px-2 py-1 text-sm" />
+        <input value={col} onChange={(e)=> setCol(e.target.value)} placeholder="Filter by column" className="border rounded-lg px-2 py-1 text-sm" />
+        <input value={rule} onChange={(e)=> setRule(e.target.value)} placeholder="Filter by rule id" className="border rounded-lg px-2 py-1 text-sm" />
+        <span className="text-sm text-gray-500 self-center">Showing {filtered.length} of {(issues||[]).length}</span>
+      </div>
+      <div className="overflow-auto border rounded-xl max-h-[50vh]">
+        <table className="min-w-full text-xs">
+          <thead className="bg-gray-50 sticky top-0"><tr>
+            <th className="text-left p-2 border-b">Reject</th>
+            <th className="text-left p-2 border-b">Row</th>
+            <th className="text-left p-2 border-b">Column</th>
+            <th className="text-left p-2 border-b">Rule</th>
+            <th className="text-left p-2 border-b">Issue</th>
+            <th className="text-left p-2 border-b">Before</th>
+            <th className="text-left p-2 border-b">Suggested</th>
+          </tr></thead>
+          <tbody>
+            {filtered.slice(0,2000).map((i,idx)=> { const zeroIdx=i.rowIndex-2; const rejected=rejectedRows?.has?.(zeroIdx); return (
+              <tr key={idx} className={`${idx%2? 'bg-gray-50':'bg-white'} ${rejected? 'opacity-70':''}`}>
+                <td className="p-2 border-b align-middle">
+                  <input type="checkbox" checked={!!rejected} onChange={()=> onToggleRow?.(i.rowIndex)} />
+                </td>
+                <td className="p-2 border-b">{i.rowIndex}</td>
+                <td className="p-2 border-b">{i.column}</td>
+                <td className="p-2 border-b">{i.ruleId}</td>
+                <td className="p-2 border-b">{i.message}</td>
+                <td className="p-2 border-b">{String(i.before??"")}</td>
+                <td className="p-2 border-b">{String(i.after??"")}</td>
+              </tr>
+            ); })}
+          </tbody>
+        </table>
+      </div>
+      <div className="text-xs text-gray-500 mt-2">Tip: Check a row to reject it from cleaning. You can approve overall and then start cleaning; rejected rows export unchanged.</div>
     </div>
-    <div className="overflow-auto border rounded-xl max-h-[50vh]">
-      <table className="min-w-full text-xs">
-        <thead className="bg-gray-50 sticky top-0"><tr>
-          <th className="text-left p-2 border-b">Row</th>
-          <th className="text-left p-2 border-b">Column</th>
-          <th className="text-left p-2 border-b">Rule</th>
-          <th className="text-left p-2 border-b">Issue</th>
-          <th className="text-left p-2 border-b">Before</th>
-          <th className="text-left p-2 border-b">Suggested</th>
-        </tr></thead>
-        <tbody>
-          {filtered.slice(0,2000).map((i,idx)=> (
-            <tr key={idx} className={idx%2? 'bg-gray-50':'bg-white'}>
-              <td className="p-2 border-b">{i.rowIndex}</td>
-              <td className="p-2 border-b">{i.column}</td>
-              <td className="p-2 border-b">{i.ruleId}</td>
-              <td className="p-2 border-b">{i.message}</td>
-              <td className="p-2 border-b">{String(i.before??"")}</td>
-              <td className="p-2 border-b">{String(i.after??"")}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-    <div className="text-xs text-gray-500 mt-2">Showing up to 2,000 issues here. Export for the full list.</div>
-  </div>
-); }
+  );
+}
 
 function exportIssuesCSV(issues){ const rows=(issues||[]).map((i)=> ({ Row:i.rowIndex, Column:i.column, Rule:i.ruleId, Issue:i.message, Before:i.before, Suggested:i.after })); const csv=Papa.unparse(rows,{quotes:false}); downloadBlob(csv,'issues.csv','text/csv;charset=utf-8;'); }
 
