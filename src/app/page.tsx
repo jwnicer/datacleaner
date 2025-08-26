@@ -1,4 +1,3 @@
-
 'use client';
 import React, { useEffect, useMemo, useState } from "react";
 import Papa from "papaparse";
@@ -6,10 +5,15 @@ import * as XLSX from "xlsx";
 import dayjs from "dayjs";
 
 /**
- * Data Cleaner App (No‑AI) — Finance Packages Edition
- * ----------------------------------------------------
- * Restores "Saved Packages" and adds a rich set of finance/accounting presets.
- * Client‑side only (no Firebase/GenKit). Tailwind for styling.
+ * Data Cleaner App — Package‑First Mapper UI
+ * -----------------------------------------
+ * This version reorders the Mapper & Rules toolbar to put **Packages first**
+ * and introduces a **package components (rules) checklist** inline, plus a
+ * single consolidated **Packages…** button for creating/managing packages.
+ * When a package is chosen and applied, the rules are **filled into each
+ * selected column** immediately so the table shows exactly what will run.
+ *
+ * No Firebase/GenKit. Tailwind only.
  */
 
 // ===== Steps =====
@@ -21,10 +25,10 @@ const STEPS = [
   { id: 5, name: "Manage" },
 ];
 
-// ===== Supported data types =====
+// ===== Data types =====
 const DATA_TYPES = ["string", "number", "integer", "date", "boolean", "email", "url"];
 
-// ===== Rule Registry =====
+// ===== Rule registry =====
 const RULES_REGISTRY = [
   { id: "required", name: "Required (non-empty)", appliesTo: DATA_TYPES, params: [], isTransform: false },
   { id: "trim", name: "Trim whitespace", appliesTo: ["string", "email", "url"], params: [], isTransform: true },
@@ -47,7 +51,7 @@ const RULES_REGISTRY = [
   ], isTransform: false },
 ];
 
-// ===== Utilities =====
+// ===== Utils =====
 const isEmpty = (v: any) => v === null || v === undefined || String(v).trim() === "";
 const asString = (v: any) => (v === null || v === undefined ? "" : String(v));
 const looksLikeEmail = (s: any) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(asString(s).trim());
@@ -58,15 +62,13 @@ const integerish = (s: any) => { if (!numericish(s)) return false; const n = Num
 const dateish = (s: any) => { if (s instanceof Date) return true; const str = asString(s).trim(); if (!str) return false; const d = dayjs(str); return d.isValid(); };
 const titleCase = (str: any) => asString(str).toLowerCase().replace(/\b([a-z])(\w*)/g, (_: any, a: string, b: string) => a.toUpperCase() + b);
 
-function detectColumnType(values: any[]){ const sample=values.filter((v)=>!isEmpty(v)).slice(0,200); if(!sample.length) return "string"; const t={ email:sample.filter(looksLikeEmail).length/sample.length, url:sample.filter(looksLikeURL).length/sample.length, boolean:sample.filter(looksLikeBoolean).length/sample.length, integer:sample.filter(integerish).length/sample.length, number:sample.filter(numericish).length/sample.length, date:sample.filter(dateish).length/sample.length}; if(t.email>0.8) return "email"; if(t.url>0.8) return "url"; if(t.boolean>0.8) return "boolean"; if(t.integer>0.8) return "integer"; if(t.number>0.8) return "number"; if(t.date>0.6) return "date"; return "string"; }
+function detectColumnType(values: any[]){ const sample=values.filter((v)=>!isEmpty(v)).slice(0,200); if(!sample.length) return "string"; const t:any={ email:sample.filter(looksLikeEmail).length/sample.length, url:sample.filter(looksLikeURL).length/sample.length, boolean:sample.filter(looksLikeBoolean).length/sample.length, integer:sample.filter(integerish).length/sample.length, number:sample.filter(numericish).length/sample.length, date:sample.filter(dateish).length/sample.length}; if(t.email>0.8) return "email"; if(t.url>0.8) return "url"; if(t.boolean>0.8) return "boolean"; if(t.integer>0.8) return "integer"; if(t.number>0.8) return "number"; if(t.date>0.6) return "date"; return "string"; }
 
-// ===== Download helpers =====
-function downloadBlob(content: any, filename: string, contentType: string){ const blob=new Blob([content],{type:contentType}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url); }
-function exportAsCSV(rows: any[], filename="cleaned.csv"){ const csv=Papa.unparse(rows,{quotes:false}); downloadBlob(csv,filename,"text/csv;charset=utf-8;"); }
-function exportAsXLSX(rows: any[], filename="cleaned.xlsx"){ const ws=XLSX.utils.json_to_sheet(rows); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"Sheet1"); XLSX.writeFile(wb,filename); }
-function importJSON(file: File,onData: (data: any) => void){ const reader=new FileReader(); reader.onload=(e: any)=>{ try{ const data=JSON.parse(e.target.result); onData(data);}catch{ alert("Invalid JSON"); } }; reader.readAsText(file); }
+function downloadBlob(content: any, filename: string, contentType: string){ const blob = new Blob([content], {type: contentType}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url); }
+function exportAsCSV(rows: any[], filename = 'cleaned.csv'){ const csv = Papa.unparse(rows, {quotes:false}); downloadBlob(csv, filename, 'text/csv;charset=utf-8;'); }
+function exportAsXLSX(rows: any[], filename = 'cleaned.xlsx'){ const ws = XLSX.utils.json_to_sheet(rows); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Sheet1'); XLSX.writeFile(wb, filename); }
+function importJSON(file: File, onData: (data: any)=>void){ const reader = new FileReader(); reader.onload = (e: any) => { try { const data = JSON.parse(e.target.result); onData(data); } catch { alert('Invalid JSON'); } }; reader.readAsText(file); }
 
-// ===== Rule execution =====
 function runRuleOnValue(rule: any,value: any,column: string,params: any){ const v0=value; const vStr=asString(value); switch(rule.id){
   case 'required': { if(isEmpty(v0)) return {issue:'Empty required value', after:v0}; return {ok:true, after:v0}; }
   case 'trim': { const after=vStr.trim(); if(after!==v0) return {issue:'Trimmed whitespace', after}; return {ok:true, after}; }
@@ -76,88 +78,32 @@ function runRuleOnValue(rule: any,value: any,column: string,params: any){ const 
   case 'titlecase': { const after=titleCase(vStr); if(after!==v0) return {issue:'Title-cased', after}; return {ok:true, after}; }
   case 'emailFormat': { if(!isEmpty(v0) && !looksLikeEmail(v0)) return {issue:'Invalid email format', after:v0}; return {ok:true, after:v0}; }
   case 'urlFormat': { if(!isEmpty(v0) && !looksLikeURL(v0)) return {issue:'Invalid URL format', after:v0}; return {ok:true, after:v0}; }
-  case 'numericCast': { if(isEmpty(v0)) return {ok:true, after:v0}; const s=vStr.replace(/,/g,''); const n=Number(s); if(Number.isNaN(n)) return {issue:'Cannot cast to number', after:v0}; return {issue: v0!==n? 'Casted to number': undefined, after:n}; }
+  case 'numericCast': { if(isEmpty(v0)) return {ok:true, after:v0}; const s=vStr.replace(/,/g,''); const n=Number(s); if(Number.isNaN(n)) return {issue:'Cannot cast to number', after:v0}; return {issue:v0!==n?'Casted to number':undefined, after:n}; }
   case 'numberRange': { if(isEmpty(v0)) return {ok:true, after:v0}; const n=typeof v0==='number'? v0 : Number(vStr.replace(/,/g,'')); if(Number.isNaN(n)) return {issue:'Not a number', after:v0}; const {min,max}=params||{}; if(min!==undefined && n<Number(min)) return {issue:`Below min ${min}`, after:v0}; if(max!==undefined && n>Number(max)) return {issue:`Above max ${max}`, after:v0}; return {ok:true, after:v0}; }
   case 'dateParse': { if(isEmpty(v0)) return {ok:true, after:v0}; const d=dayjs(v0); if(!d.isValid()) return {issue:'Unparseable date', after:v0}; const after=d.format('YYYY-MM-DD'); if(after!==v0) return {issue:'Reformatted date', after}; return {ok:true, after}; }
   case 'unique': { return {ok:true, after:v0}; }
-  case 'regex': { const {pattern,flags}=params||{}; if(!pattern) return {ok:true, after:v0}; try{ const re=new RegExp(pattern, flags||undefined); if(!isEmpty(v0) && !re.test(asString(v0))) return {issue:`Does not match /${pattern}/${flags||''}`, after:v0}; return {ok:true, after:v0}; }catch{ return {issue:'Bad regex pattern', after:v0}; }}
+  case 'regex': { const {pattern,flags}=params||{}; if(!pattern) return {ok:true, after:v0}; try{ const re=new RegExp(pattern, flags||undefined); if(!isEmpty(v0) && !re.test(asString(v0))) return {issue:`Does not match /${pattern}/${flags||''}`, after:v0}; return {ok:true, after:v0}; } catch { return {issue:'Bad regex pattern', after:v0}; } }
   default: return {ok:true, after:v0}; }
 }
 
-function runRulesOnCell(rulesForCol: any[],value: any,column: string){ let after=value; const cellIssues: any[]=[]; for(const r of rulesForCol){ const res=runRuleOnValue(r,after,column,r.params); if(res.issue) cellIssues.push({ruleId:r.id, message:res.issue, before:after, after:res.after}); after=res.after; } return { after, cellIssues }; }
-function computeUniqueIssues(data: any[],column: string){ const seen=new Set(); const dups=new Set(); data.forEach((row)=>{ const key=JSON.stringify(row[column]); if(seen.has(key)) dups.add(key); else seen.add(key); }); return { isDup:(v: any)=> dups.has(JSON.stringify(v)) }; }
+function runRulesOnCell(rulesForCol: any[], value: any, column: string){ let after=value; const cellIssues: any[]=[]; for(const r of rulesForCol){ const res=runRuleOnValue(r, after, column, r.params); if(res.issue) cellIssues.push({ ruleId:r.id, message:res.issue, before:after, after:res.after }); after=res.after; } return { after, cellIssues }; }
+function computeUniqueIssues(data: any[], column: string){ const seen=new Set(); const dups=new Set(); data.forEach((row)=>{ const key=JSON.stringify(row[column]); if(seen.has(key)) dups.add(key); else seen.add(key); }); return { isDup:(v: any)=> dups.has(JSON.stringify(v)) }; }
 
-// ===== LocalStorage (packages & visibility) =====
-const PKG_KEY = "dataCleaner_rulePackages_v1";
-const HIDDEN_RULES_KEY = "dataCleaner_hiddenRules_v1";
-const loadPackages = () => {
-  if (typeof window === 'undefined') return [];
-  try { return JSON.parse(localStorage.getItem(PKG_KEY)||"[]"); } catch { return []; }
-};
-const savePackages = (pkgs: any) => {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(PKG_KEY, JSON.stringify(pkgs));
-};
-const loadHidden = () => {
-  if (typeof window === 'undefined') return [];
-  try { return JSON.parse(localStorage.getItem(HIDDEN_RULES_KEY)||"[]"); } catch { return []; }
-};
-const saveHidden = (ids: any) => {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(HIDDEN_RULES_KEY, JSON.stringify(ids));
-};
+// ===== LocalStorage =====
+const PKG_KEY = 'dataCleaner_rulePackages_v2';
+const loadPackages = () => { try { return JSON.parse(localStorage.getItem(PKG_KEY)||'[]'); } catch { return []; } };
+const savePackages = (pkgs: any) => localStorage.setItem(PKG_KEY, JSON.stringify(pkgs));
 
-
-// ===== Starter packages (Common) =====
-const COMMON_STARTERS = [
+// ===== Starter packages =====
+const STARTERS = [
   { name: 'Common Text Hygiene', rules:[ {id:'trim'}, {id:'normalizeWhitespace'}, {id:'titlecase'} ] },
   { name: 'Email Hygiene', rules:[ {id:'trim'}, {id:'lowercase'}, {id:'emailFormat'}, {id:'unique'} ] },
   { name: 'Date Standard', rules:[ {id:'trim'}, {id:'dateParse'} ] },
   { name: 'Numeric Standard', rules:[ {id:'trim'}, {id:'numericCast'}, {id:'numberRange', params:{} } ] },
 ];
 
-// ===== Starter packages (Finance/Accounting) =====
-const FINANCE_STARTERS = [
-  // Amounts & quantities
-  { name: 'Amount — Any Currency', rules:[ {id:'trim'}, {id:'numericCast'} ] },
-  { name: 'Amount — Non‑negative', rules:[ {id:'trim'}, {id:'numericCast'}, {id:'numberRange', params:{min:0}} ] },
-  { name: 'Percentage 0–100', rules:[ {id:'trim'}, {id:'numericCast'}, {id:'numberRange', params:{min:0, max:100}} ] },
-  { name: 'Quantity — Integer ≥0', rules:[ {id:'trim'}, {id:'regex', params:{ pattern:'^\\d+$' }} ] },
-  { name: 'Exchange Rate (>0)', rules:[ {id:'trim'}, {id:'numericCast'}, {id:'numberRange', params:{min:0.0000001}} ] },
-
-  // Codes & identifiers
-  { name: 'Currency Code (ISO 4217)', rules:[ {id:'trim'}, {id:'uppercase'}, {id:'regex', params:{ pattern:'^[A-Z]{3}$' }} ] },
-  { name: 'Country Code (ISO 3166‑1 alpha‑2)', rules:[ {id:'trim'}, {id:'uppercase'}, {id:'regex', params:{ pattern:'^[A-Z]{2}$' }} ] },
-  { name: 'Invoice Number (alnum/._-)', rules:[ {id:'trim'}, {id:'uppercase'}, {id:'regex', params:{ pattern:'^[A-Za-z0-9._\\/-]{3,}$' }}, {id:'unique'} ] },
-  { name: 'PO Number (alnum/-)', rules:[ {id:'trim'}, {id:'uppercase'}, {id:'regex', params:{ pattern:'^[A-Za-z0-9-]{3,}$' }}, {id:'unique'} ] },
-  { name: 'GL Account 3-4-4', rules:[ {id:'trim'}, {id:'regex', params:{ pattern:'^\\d{3}-\\d{4}-\\d{4}$' }} ] },
-  { name: 'Journal ID (generic)', rules:[ {id:'trim'}, {id:'uppercase'}, {id:'regex', params:{ pattern:'^[A-Za-z0-9-]{4,}$' }} ] },
-
-  // Dates
-  { name: 'Posting Date', rules:[ {id:'trim'}, {id:'dateParse'} ] },
-  { name: 'Value/Settlement Date', rules:[ {id:'trim'}, {id:'dateParse'} ] },
-
-  // Parties & descriptions
-  { name: 'Vendor Name', rules:[ {id:'trim'}, {id:'normalizeWhitespace'}, {id:'titlecase'} ] },
-  { name: 'Customer Name', rules:[ {id:'trim'}, {id:'normalizeWhitespace'}, {id:'titlecase'} ] },
-  { name: 'Reference/Memo', rules:[ {id:'trim'}, {id:'normalizeWhitespace'} ] },
-
-  // Banking identifiers (basic validation)
-  { name: 'SWIFT/BIC', rules:[ {id:'trim'}, {id:'uppercase'}, {id:'regex', params:{ pattern:'^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$' }} ] },
-  { name: 'IBAN (generic)', rules:[ {id:'trim'}, {id:'uppercase'}, {id:'regex', params:{ pattern:'^[A-Z]{2}\\d{2}[A-Z0-9]{11,30}$' }} ] },
-  { name: 'US EIN', rules:[ {id:'trim'}, {id:'regex', params:{ pattern:'^\\d{2}-\\d{7}$' }} ] },
-  { name: 'EU VAT (generic)', rules:[ {id:'trim'}, {id:'uppercase'}, {id:'regex', params:{ pattern:'^[A-Z]{2}[A-Z0-9]{8,12}$' }} ] },
-
-  // Contacts
-  { name: 'Finance Email', rules:[ {id:'trim'}, {id:'lowercase'}, {id:'emailFormat'} ] },
-  { name: 'Billing URL', rules:[ {id:'trim'}, {id:'urlFormat'} ] },
-];
-
-function mergeUniqueRules(list: any[]){ const unique: any[]=[]; const seen=new Set(); list.forEach((r)=>{ const key=r.id+"::"+JSON.stringify(r.params||{}); if(!seen.has(key)){ seen.add(key); unique.push(r);} }); return unique; }
-function startersCombined(){ return [ ...COMMON_STARTERS, ...FINANCE_STARTERS ]; }
-
 // ===== Main App =====
-export default function DataCleanerApp_Finance(){
+export default function DataCleaner_PackageFirst(){
   const [step,setStep]=useState(1);
   const [fileMeta,setFileMeta]=useState<any>(null);
   const [rawRows,setRawRows]=useState<any[]>([]);
@@ -170,47 +116,45 @@ export default function DataCleanerApp_Finance(){
   const [progress,setProgress]=useState(0);
   const [packages,setPackages]=useState<any[]>([]);
   const [selection,setSelection]=useState<any>({});
-  const [hiddenRuleIds,setHiddenRuleIds]=useState<string[]>([]);
 
-  useEffect(() => {
-    setPackages(loadPackages());
-    setHiddenRuleIds(loadHidden());
-  }, []);
+  // Seed starters if storage empty
+  useEffect(()=>{ 
+    const loaded = loadPackages();
+    if(!loaded || loaded.length===0){ 
+      setPackages(STARTERS); 
+      savePackages(STARTERS); 
+    } else {
+      setPackages(loaded);
+    }
+  },[]);
 
-  // Seed finance packages if none exist (user cleared localStorage)
-  useEffect(()=>{ if(!packages || packages.length===0){ const seeds=startersCombined(); setPackages(seeds); savePackages(seeds); } },[packages]);
-
-  // ---- Parsing ----
+  // Upload/parse
   async function handleFile(file: File | undefined){ if(!file) return; setFileMeta({name:file.name,type:file.type}); const name=file.name.toLowerCase();
-    if(name.endsWith('.csv')){ return new Promise<void>((resolve,reject)=>{ Papa.parse(file,{ header:true, skipEmptyLines:true, complete:(result: any)=>{ const rows=result.data; setRawRows(rows); const cols=Array.from(new Set(rows.flatMap((r: any)=> Object.keys(r)))); setColumns(cols); const typeMap: any={}; cols.forEach((c: any)=>{ const values=rows.map((r: any)=> r[c]); typeMap[c]=detectColumnType(values); }); setColTypes(typeMap); const rb: any={}; cols.forEach((c: any)=> rb[c]=[]); setRulesByCol(rb); setStep(2); resolve(); }, error:(err: any)=> reject(err) }); }); }
+    if(name.endsWith('.csv')){ return new Promise<void>((resolve,reject)=>{ Papa.parse(file,{ header:true, skipEmptyLines:true, complete:(result: any)=>{ const rows=result.data.map((r: any)=> ({...r})); setRawRows(rows); const cols=Array.from(new Set(rows.flatMap((r: any)=> Object.keys(r)))); setColumns(cols); const typeMap: any={}; cols.forEach((c: any)=>{ const values=rows.map((r: any)=> r[c]); typeMap[c]=detectColumnType(values); }); setColTypes(typeMap); const rb: any={}; cols.forEach((c: any)=> rb[c]=[]); setRulesByCol(rb); setStep(2); resolve(); }, error:(err: any)=> reject(err) }); }); }
     else if(name.endsWith('.xlsx')||name.endsWith('.xls')){ const buf=await file.arrayBuffer(); const wb=XLSX.read(buf,{type:'array'}); const ws=wb.Sheets[wb.SheetNames[0]]; const rows=XLSX.utils.sheet_to_json(ws,{defval:''}); setRawRows(rows); const cols=Array.from(new Set(rows.flatMap((r: any)=> Object.keys(r)))); setColumns(cols); const typeMap: any={}; cols.forEach((c: any)=>{ const values=rows.map((r: any)=> r[c]); typeMap[c]=detectColumnType(values); }); setColTypes(typeMap); const rb: any={}; cols.forEach((c: any)=> rb[c]=[]); setRulesByCol(rb); setStep(2); }
     else { alert('Unsupported file type. Upload CSV/XLSX'); }
   }
 
-  // ---- Rules CRUD ----
+  // Rules CRUD
   function addRule(col: string,ruleId: string){ const rule=RULES_REGISTRY.find((r)=> r.id===ruleId); if(!rule) return; setRulesByCol((prev: any)=> ({ ...prev, [col]: [...(prev[col]||[]), {id:rule.id, params:{}} ] })); }
   function removeRule(col: string,idx: number){ setRulesByCol((prev: any)=> ({ ...prev, [col]: (prev[col]||[]).filter((_: any,i: number)=> i!==idx) })); }
   function updateRuleParams(col: string,idx: number,key: string,value: any){ setRulesByCol((prev: any)=>{ const arr=[...(prev[col]||[])]; arr[idx]={ ...arr[idx], params:{ ...(arr[idx].params||{}), [key]: value } }; return { ...prev, [col]: arr }; }); }
 
-  // ---- Packages ----
-  function createPackageFromSelected(name: string){ const colsSelected=Object.keys(selection).filter((c)=> selection[c]); if(!colsSelected.length) return alert('Select columns first.'); const allRules: any[]=[]; colsSelected.forEach((c)=> (rulesByCol[c]||[]).forEach((r: any)=> allRules.push({id:r.id, params:r.params||{}}))); const unique=mergeUniqueRules(allRules); const newPkgs=[...packages,{name, rules:unique}]; setPackages(newPkgs); savePackages(newPkgs); }
-  function applyPackageToSelected(name: string){ const pkg=packages.find((p)=> p.name===name); if(!pkg) return; const colsSelected=Object.keys(selection).filter((c)=> selection[c]); if(!colsSelected.length) return alert('Select columns first.'); setRulesByCol((prev: any)=>{ const copy={...prev}; for(const c of colsSelected){ const existing=copy[c]||[]; const merged=[...existing]; pkg.rules.forEach((r: any)=>{ if(!merged.some((m: any)=> m.id===r.id && JSON.stringify(m.params||{})===JSON.stringify(r.params||{}))){ merged.push({id:r.id, params:{...(r.params||{})}}); } }); copy[c]=merged; } return copy; }); }
-  function applyPackageSubsetToSelected(name: string, ruleIds: string[]){ const pkg=packages.find((p)=> p.name===name); if(!pkg) return; const subset=pkg.rules.filter((r: any)=> ruleIds.includes(r.id)); const colsSelected=Object.keys(selection).filter((c)=> selection[c]); if(!colsSelected.length) return alert('Select columns first.'); setRulesByCol((prev: any)=>{ const copy={...prev}; for(const c of colsSelected){ const existing=copy[c]||[]; const merged=[...existing]; subset.forEach((r: any)=>{ if(!merged.some((m: any)=> m.id===r.id && JSON.stringify(m.params||{})===JSON.stringify(r.params||{}))){ merged.push({id:r.id, params:{...(r.params||{})}}); } }); copy[c]=merged; } return copy; }); }
-  function deletePackage(name: string){ const next=packages.filter((p)=> p.name!==name); setPackages(next); savePackages(next); }
-  function restoreFinanceStarters(){ const seeds=startersCombined(); setPackages(seeds); savePackages(seeds); alert('Restored finance starter packages.'); }
+  // Package application helpers
+  const selectedCols = useMemo(()=> Object.keys(selection).filter((c)=> selection[c]), [selection]);
+  function applyPackageSubsetToSelected(pkg: any, ruleIds: string[]){ if(!pkg || !ruleIds?.length) return; if(selectedCols.length===0) return alert('Select columns first.'); setRulesByCol((prev: any)=>{ const copy={...prev}; for(const c of selectedCols){ const existing=copy[c]||[]; const merged=[...existing]; pkg.rules.filter((r: any)=> ruleIds.includes(r.id)).forEach((r: any)=>{ if(!merged.some((m)=> m.id===r.id && JSON.stringify(m.params||{})===JSON.stringify(r.params||{}))) merged.push({id:r.id, params:{...(r.params||{})}}); }); copy[c]=merged; } return copy; }); }
 
-  // ---- Issues (preview) ----
-  function previewIssues(){ if(!rawRows.length) return; const newIssues: any[]=[]; rawRows.forEach((row,ri)=>{ columns.forEach((col)=>{ const rlist=rulesByCol[col]||[]; if(!rlist.length) return; const {cellIssues}=runRulesOnCell(rlist,row[col],col); if(cellIssues.length) cellIssues.forEach((ci)=> newIssues.push({ rowIndex: ri+2, column: col, ruleId: ci.ruleId, message: ci.message, before: ci.before, after: ci.after })); }); }); columns.forEach((col)=>{ const rlist=rulesByCol[col]||[]; if(!rlist.some((r)=> r.id==='unique')) return; const {isDup}=computeUniqueIssues(rawRows,col); rawRows.forEach((row,ri)=>{ if(isDup(row[col])) newIssues.push({ rowIndex: ri+2, column: col, ruleId:'unique', message:'Duplicate value in column', before: row[col], after: row[col] }); }); }); setIssues(newIssues); setApproved(false); setStep(3); }
+  // Preview issues
+  function previewIssues(){ if(!rawRows.length) return; const newIssues: any[]=[]; rawRows.forEach((row,ri)=>{ columns.forEach((col)=>{ const rlist=rulesByCol[col]||[]; if(!rlist.length) return; const {cellIssues}=runRulesOnCell(rlist,row[col],col); if(cellIssues.length) cellIssues.forEach((ci)=> newIssues.push({ rowIndex:ri+2, column:col, ruleId:ci.ruleId, message:ci.message, before:ci.before, after:ci.after })); }); }); columns.forEach((col)=>{ const rlist=rulesByCol[col]||[]; if(!rlist.some((r)=> r.id==='unique')) return; const {isDup}=computeUniqueIssues(rawRows,col); rawRows.forEach((row,ri)=>{ if(isDup(row[col])) newIssues.push({ rowIndex:ri+2, column:col, ruleId:'unique', message:'Duplicate value in column', before:row[col], after:row[col] }); }); }); setIssues(newIssues); setApproved(false); setStep(3); }
 
-  // ---- Cleaning (transforms only) ----
-  function cleanData(){ setProgress(5); const transformsByCol: any={}; for(const col of columns){ transformsByCol[col]=(rulesByCol[col]||[]).filter((r: any)=> RULES_REGISTRY.find((d)=> d.id===r.id)?.isTransform); }
-    const out=rawRows.map((row)=>{ const newRow={...row}; for(const col of columns){ let v=newRow[col]; for(const r of (transformsByCol[col]||[])){ const res=runRuleOnValue(r,v,col,r.params); v=res.after; } newRow[col]=v; } return newRow; }); setProgress(90); setTimeout(()=>{ setCleanedRows(out); setProgress(100); setStep(4); }, 200); }
+  // Cleaning (transforms only)
+  function cleanData(){ setProgress(5); const transformsByCol: any={}; for(const col of columns){ transformsByCol[col]=(rulesByCol[col]||[]).filter((r: any)=> RULES_REGISTRY.find((d)=> d.id===r.id)?.isTransform); } const out=rawRows.map((row)=>{ const newRow={...row}; for(const col of columns){ let v=newRow[col]; for(const r of (transformsByCol[col]||[])){ const res=runRuleOnValue(r,v,col,r.params); v=res.after; } newRow[col]=v; } return newRow; }); setProgress(90); setTimeout(()=>{ setCleanedRows(out); setProgress(100); setStep(4); }, 200); }
 
-  // ---- Derived stats ----
   const issueCounts=useMemo(()=>{ const byCol: any={}; issues.forEach((i)=>{ byCol[i.column]=(byCol[i.column]||0)+1; }); return { total: issues.length, byCol }; },[issues]);
   const allColumnsSelected = columns.length > 0 && columns.every((c)=> selection[c]);
   const toggleSelectAll=(val: boolean)=> setSelection(Object.fromEntries(columns.map((c)=> [c,val])));
 
+  // ===== UI =====
   return (
     <div className="min-h-screen w-full bg-gray-50 text-gray-900">
       <header className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-gray-200">
@@ -231,31 +175,34 @@ export default function DataCleanerApp_Finance(){
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6">
-        {/* Step 1: Upload */}
+        {/* Step 1 */}
         {step===1 && (
           <section className="bg-white rounded-2xl shadow p-6">
             <h2 className="text-lg font-semibold mb-2">1) Upload CSV or Excel</h2>
-            <p className="text-sm text-gray-600 mb-4">Your data stays in the browser. No server uploads.</p>
-            <div className="border-2 border-dashed rounded-xl p-8 grid place-items-center">
+            <p className="text-sm text-gray-600 mb-4">Local‑only processing in your browser.</p>
+            <div className="border-2 border-dashed rounded-2xl p-8 grid place-items-center">
               <input type="file" accept=".csv,.xlsx,.xls" onChange={(e)=> handleFile(e.target.files?.[0])} className="block w-full text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
             </div>
             {fileMeta && (<div className="mt-4 text-sm text-gray-700">Loaded: <span className="font-medium">{fileMeta.name}</span> — {rawRows.length} rows</div>)}
           </section>
         )}
 
-        {/* Step 2: Mapper & Rules */}
+        {/* Step 2 */}
         {step===2 && (
           <section className="bg-white rounded-2xl shadow p-6">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center justify-between mb-3">
               <h2 className="text-lg font-semibold">2) Mapper & Rule Selection</h2>
               <div className="flex items-center gap-2 flex-wrap">
                 <button onClick={()=> toggleSelectAll(!allColumnsSelected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">{allColumnsSelected? 'Unselect all':'Select all'}</button>
-                <PackageControls packages={packages} onCreate={(name)=> createPackageFromSelected(name)} onApply={(name)=> applyPackageToSelected(name)} onApplySubset={(name,ids)=> applyPackageSubsetToSelected(name,ids)} onDelete={(name)=> deletePackage(name)} onManage={()=> setStep(5)} />
-                <button onClick={()=> previewIssues()} className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-medium shadow hover:bg-indigo-700">Preview Detected Issues</button>
+                <PackagesManageButton packages={packages} setPackages={setPackages} />
+                <button onClick={previewIssues} className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-medium shadow hover:bg-indigo-700">Preview Detected Issues</button>
               </div>
             </div>
 
-            <div className="overflow-auto border rounded-xl">
+            {/* Package applies FIRST */}
+            <PackageApplyBar packages={packages} selectedCols={selectedCols} onApply={(pkg: any, ruleIds: any)=> applyPackageSubsetToSelected(pkg, ruleIds)} />
+
+            <div className="mt-4 overflow-auto border rounded-2xl">
               <table className="min-w-full text-sm">
                 <thead className="bg-gray-50">
                   <tr>
@@ -286,7 +233,7 @@ export default function DataCleanerApp_Finance(){
                         </div>
                       </td>
                       <td className="p-3 border-b align-top whitespace-nowrap">
-                        <RuleAdder colType={colTypes[col]} hiddenRuleIds={hiddenRuleIds} onAdd={(ruleId: string)=> addRule(col,ruleId)} />
+                        <RuleAdder colType={colTypes[col]} onAdd={(ruleId: string)=> addRule(col,ruleId)} />
                       </td>
                     </tr>
                   ))}
@@ -294,17 +241,11 @@ export default function DataCleanerApp_Finance(){
               </table>
             </div>
 
-            <div className="mt-4 flex items-center justify-between">
-              <div className="text-xs text-gray-500">Tip: select relevant columns and apply a finance package or save your own.</div>
-              <div className="flex items-center gap-2">
-                <button onClick={()=> setStep(1)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Back</button>
-                <button onClick={()=> previewIssues()} className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-medium shadow hover:bg-indigo-700">Preview Detected Issues</button>
-              </div>
-            </div>
+            <div className="mt-3 text-xs text-gray-500">Selecting a package above will **fill these rule chips** on each selected column so you can see exactly what will run.</div>
           </section>
         )}
 
-        {/* Step 3: Review Issues */}
+        {/* Step 3 */}
         {step===3 && (
           <section className="bg-white rounded-2xl shadow p-6">
             <div className="flex items-center justify-between mb-4">
@@ -316,22 +257,17 @@ export default function DataCleanerApp_Finance(){
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-              <div className="p-4 border rounded-xl">
-                <div className="text-sm text-gray-500">Total issues</div>
-                <div className="text-2xl font-semibold">{issueCounts.total}</div>
-              </div>
-              <div className="p-4 border rounded-xl col-span-2">
+              <div className="p-4 border rounded-2xl"><div className="text-sm text-gray-500">Total issues</div><div className="text-2xl font-semibold">{issueCounts.total}</div></div>
+              <div className="p-4 border rounded-2xl col-span-2">
                 <div className="text-sm text-gray-500 mb-2">Issues by column</div>
-                <div className="flex flex-wrap gap-2">
-                  {columns.map((c)=> (<span key={c} className="px-2 py-1 rounded-full bg-gray-100 text-xs">{c}: {issueCounts.byCol[c]||0}</span>))}
-                </div>
+                <div className="flex flex-wrap gap-2">{columns.map((c)=> (<span key={c} className="px-2 py-1 rounded-full bg-gray-100 text-xs">{c}: {issueCounts.byCol[c]||0}</span>))}</div>
               </div>
             </div>
 
             <IssuesTable issues={issues} />
 
             <div className="mt-4 flex items-center justify-between">
-              <div className="text-xs text-gray-500">We apply transforms (trim/case/parse/cast). Format validations are reported but not auto‑fixed.</div>
+              <div className="text-xs text-gray-500">We apply transforms (trim/case/parse) first; validations are reported.</div>
               <div className="flex items-center gap-2">
                 <button disabled={!approved} onClick={cleanData} className={`px-4 py-2 rounded-2xl font-medium shadow ${approved? 'bg-indigo-600 text-white hover:bg-indigo-700':'bg-gray-200 text-gray-500 cursor-not-allowed'}`}>Start Cleaning</button>
                 <button onClick={()=> exportIssuesCSV(issues)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Export Issue Report (CSV)</button>
@@ -340,7 +276,7 @@ export default function DataCleanerApp_Finance(){
           </section>
         )}
 
-        {/* Step 4: Clean & Export */}
+        {/* Step 4 */}
         {step===4 && (
           <section className="bg-white rounded-2xl shadow p-6">
             <div className="flex items-center justify-between mb-4">
@@ -359,14 +295,12 @@ export default function DataCleanerApp_Finance(){
               <button onClick={()=> exportIssuesCSV(issues)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Export Issue Report (CSV)</button>
             </div>
 
-            <div className="overflow-auto border rounded-xl max-h-[50vh]">
+            <div className="overflow-auto border rounded-2xl max-h-[50vh]">
               <table className="min-w-full text-xs">
-                <thead className="bg-gray-50 sticky top-0"><tr>
-                  {columns.map((c)=> (<th key={c} className="text-left p-2 border-b">{c}</th>))}
-                </tr></thead>
+                <thead className="bg-gray-50 sticky top-0"><tr>{columns.map((c)=> (<th key={c} className="text-left p-2 border-b">{c}</th>))}</tr></thead>
                 <tbody>
                   {cleanedRows.slice(0,200).map((row,idx)=> (
-                    <tr key={idx} className="odd:bg-white even:bg-gray-50">
+                    <tr key={idx} className={idx%2? 'bg-gray-50':'bg-white'}>
                       {columns.map((c)=> (<td key={c} className="p-2 border-b">{String(row[c] ?? "")}</td>))}
                     </tr>
                   ))}
@@ -377,135 +311,177 @@ export default function DataCleanerApp_Finance(){
           </section>
         )}
 
-        {/* Step 5: Manage */}
+        {/* Step 5 (optional legacy manage kept in consolidated button as well) */}
         {step===5 && (
-          <section className="bg-white rounded-2xl shadow p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">5) Manage Packages & Rule Visibility</h2>
-              <button onClick={()=> setStep(2)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Back to Mapper</button>
-            </div>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="border rounded-2xl p-4">
-                <div className="font-medium mb-2">Packages</div>
-                <div className="flex items-center gap-2 mb-3">
-                  <button onClick={()=> downloadBlob(JSON.stringify(packages,null,2),'packages.json','application/json')} className="px-3 py-1.5 rounded-xl border">Export JSON</button>
-                  <label className="px-3 py-1.5 rounded-xl border cursor-pointer">Import JSON
-                    <input type="file" accept="application/json" className="hidden" onChange={(e)=> e.target.files?.[0] && importJSON(e.target.files[0], (data)=>{ if(Array.isArray(data)){ setPackages(data); savePackages(data);} else { alert('Invalid package file'); } })} />
-                  </label>
-                  <button onClick={restoreFinanceStarters} className="px-3 py-1.5 rounded-xl border bg-indigo-50 text-indigo-700">Restore Starters (Finance)</button>
-                </div>
-                <ul className="space-y-2 max-h-72 overflow-auto">
-                  {packages.map((p: any)=> (
-                    <li key={p.name} className="p-2 border rounded-xl flex items-center gap-2">
-                      <input defaultValue={p.name} onBlur={(e)=>{ const nn=e.target.value.trim(); if(nn && nn!==p.name){ const next=packages.map((x)=> x.name===p.name? {...x, name: nn}: x); setPackages(next); savePackages(next); } }} className="border rounded px-2 py-1 text-sm flex-1" />
-                      <button onClick={()=>{ const next=packages.filter((x)=> x.name!==p.name); setPackages(next); savePackages(next); }} className="px-2 py-1 text-xs rounded-lg border text-red-600">Delete</button>
-                  </li>))}
-                </ul>
-              </div>
-
-              <div className="border rounded-2xl p-4">
-                <div className="font-medium mb-2">Rule visibility (components)</div>
-                <div className="text-xs text-gray-500 mb-2">Toggle which rules appear in the "+ Add rule" menu.</div>
-                <div className="flex flex-col gap-1 max-h-72 overflow-auto">
-                  {RULES_REGISTRY.map((r)=> (
-                    <label key={r.id} className="flex items-center gap-2 text-sm">
-                      <input type="checkbox" checked={!hiddenRuleIds.includes(r.id)} onChange={(e)=>{ const next=e.target.checked? hiddenRuleIds.filter((id)=> id!==r.id): [...new Set([...hiddenRuleIds, r.id])]; setHiddenRuleIds(next); saveHidden(next); }} />
-                      <span className="font-medium">{r.name}</span>
-                      <span className="text-xs text-gray-500">({r.id})</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </section>
+          <LegacyManage packages={packages} setPackages={setPackages} />
         )}
       </main>
     </div>
   );
 }
 
-// ===== Small components =====
-function RuleAdder({ colType, hiddenRuleIds=[], onAdd }){ const options=RULES_REGISTRY.filter((r)=> r.appliesTo.includes(colType) && !hiddenRuleIds.includes(r.id)); const [open,setOpen]=useState(false); const [search,setSearch]=useState(""); const filtered=options.filter((o)=> o.name.toLowerCase().includes(search.toLowerCase())); return (
-  <div className="relative inline-block">
-    <button onClick={()=> setOpen((v)=> !v)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">+ Add rule</button>
-    {open && (
-      <div className="absolute right-0 mt-2 w-80 bg-white border rounded-2xl shadow-xl z-10 p-2">
-        <input value={search} onChange={(e)=> setSearch(e.target.value)} placeholder="Search rules..." className="w-full border rounded-lg px-2 py-1 text-sm" />
-        <div className="max-h-64 overflow-auto mt-2">
-          {filtered.map((o)=> (
-            <button key={o.id} onClick={()=> { onAdd(o.id); setOpen(false); }} className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-gray-50 text-sm">{o.name}</button>
-          ))}
-          {filtered.length===0 && (<div className="text-xs text-gray-500 px-2 py-1">No rules for '{colType}'</div>)}
-        </div>
-      </div>
-    )}
-  </div>
+// ===== Mapper helpers =====
+function RuleAdder({ colType, onAdd }:{colType: string, onAdd: (ruleId: string)=>void}){ const options=RULES_REGISTRY.filter((r)=> r.appliesTo.includes(colType)); const [value,setValue]=useState(""); return (
+  <select value={value} onChange={(e)=>{ const id=e.target.value; if(!id) return; onAdd?.(id); setValue(""); }} className="border rounded-lg px-2 py-1 text-sm min-w-[14rem] bg-white hover:bg-gray-50">
+    <option value="">+ Add rule…</option>
+    {options.map((o)=> (<option key={o.id} value={o.id}>{o.name}</option>))}
+  </select>
 ); }
 
-function RulePill({ rule, onRemove, onParamChange }){ const def=RULES_REGISTRY.find((r)=> r.id===rule.id); return (
+function RulePill({ rule, onRemove, onParamChange }:{rule: any, onRemove: ()=>void, onParamChange: (key: string, value: any)=>void}){ const def=RULES_REGISTRY.find((r)=> r.id===rule.id); return (
   <div className="flex items-center gap-2 px-2 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
     <span className="text-xs font-medium">{def?.name || rule.id}</span>
     {def?.params?.length? (
       <div className="flex items-center gap-1">
         {def.params.map((p)=> (
           <label key={p.key} className="text-[10px] text-indigo-900/80">
-            {p.label}:{' '}
-            <input className="border rounded px-1 py-0.5 text-[10px] w-20" type={p.type==='number'? 'number':'text'} value={rule.params?.[p.key] ?? ''} onChange={(e)=> onParamChange?.(p.key, e.target.value)} placeholder={p.optional? '(opt)':''} />
+            {p.label}:{' '}<input className="border rounded px-1 py-0.5 text-[10px] w-20" type={p.type==='number'? 'number':'text'} value={rule.params?.[p.key] ?? ''} onChange={(e)=> onParamChange?.(p.key, e.target.value)} placeholder={p.optional? '(opt)':''} />
           </label>
         ))}
       </div>
     ): null}
-    <button onClick={onRemove} aria-label="Remove" className="text-xs text-indigo-900/60 hover:text-red-600">×</button>
+    <button onClick={onRemove} className="text-xs text-indigo-900/60 hover:text-red-600">×</button>
   </div>
 ); }
 
-function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete, onManage }){ const [pkgName,setPkgName]=useState(""); const [selected,setSelected]=useState(""); const [showSubset,setShowSubset]=useState(false); const pkg=packages.find((p)=> p.name===selected); const [subset,setSubset]=useState(new Set()); useEffect(()=>{ if(pkg) setSubset(new Set(pkg.rules.map((r)=> r.id))); },[selected]); const toggle=(id)=> setSubset((prev)=>{ const next=new Set(Array.from(prev)); if(next.has(id)) next.delete(id); else next.add(id); return next; }); return (
-  <div className="flex items-center gap-2">
-    <input value={pkgName} onChange={(e)=> setPkgName(e.target.value)} placeholder="New package name" className="border rounded-lg px-2 py-1 text-sm" />
-    <button onClick={()=> { if(pkgName.trim()){ onCreate(pkgName.trim()); setPkgName(""); } }} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Save as Package</button>
+// ===== New: PackageApplyBar =====
+function PackageApplyBar({ packages, selectedCols, onApply }:{packages: any[], selectedCols: string[], onApply: (pkg: any, ruleIds: string[])=>void}){
+  const [selected, setSelected] = useState("");
+  const [open, setOpen] = useState(false);
+  const [check, setCheck] = useState(new Set());
 
-    <select value={selected} onChange={(e)=> setSelected(e.target.value)} className="border rounded-lg px-2 py-1 text-sm">
-      <option value="">Select package</option>
-      {packages.map((p)=> (<option key={p.name} value={p.name}>{p.name}</option>))}
-    </select>
-    <button onClick={()=> selected && onApply(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply</button>
-    <button onClick={()=> selected && setShowSubset(true)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply some…</button>
-    <button onClick={()=> selected && onDelete(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50 text-red-600">Delete</button>
-    <button onClick={onManage} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Manage</button>
+  const pkg = packages.find((p)=> p.name===selected);
+  useEffect(()=>{ if(pkg){ setCheck(new Set(pkg.rules.map((r: any)=> r.id))); } else { setCheck(new Set()); } }, [selected, pkg]);
 
-    {showSubset && pkg && (
-      <div className="fixed inset-0 z-30 bg-black/30 grid place-items-center p-4">
-        <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg p-4">
-          <div className="flex items-center justify-between mb-2">
-            <div className="font-semibold">Apply some rules from: {pkg.name}</div>
-            <button onClick={()=> setShowSubset(false)} className="px-2 py-1 rounded-lg border">Close</button>
-          </div>
-          <div className="max-h-80 overflow-auto space-y-1">
-            {pkg.rules.map((r)=> (
+  const toggle = (id: string) => setCheck((prev)=>{ const n=new Set(prev); if(n.has(id)) n.delete(id); else n.add(id); return n; });
+
+  return (
+    <div className="border rounded-2xl p-3 bg-indigo-50/40">
+      <div className="flex items-center flex-wrap gap-2">
+        <label className="text-sm font-medium">Apply package:</label>
+        <select value={selected} onChange={(e)=> setSelected(e.target.value)} className="border rounded-lg px-2 py-1 text-sm min-w-[16rem]">
+          <option value="">Select package</option>
+          {packages.map((p)=> (<option key={p.name} value={p.name}>{p.name}</option>))}
+        </select>
+        <button disabled={!pkg} onClick={()=> setOpen((v)=> !v)} className={`px-3 py-1.5 rounded-xl border ${pkg? 'bg-white hover:bg-gray-50':'bg-gray-100 text-gray-400 cursor-not-allowed'}`}>View components</button>
+        <button disabled={!pkg || selectedCols.length===0} onClick={()=> onApply(pkg, Array.from(check) as string[])} className={`px-4 py-1.5 rounded-xl ${(!pkg||selectedCols.length===0)?'bg-gray-200 text-gray-500':'bg-indigo-600 text-white hover:bg-indigo-700'}`}>Apply to selected columns</button>
+        <span className="text-xs text-gray-500">({selectedCols.length} column{selectedCols.length!==1?'s':''} selected)</span>
+      </div>
+
+      {open && pkg && (
+        <div className="mt-3 bg-white border rounded-2xl p-3 max-h-56 overflow-auto">
+          <div className="text-sm font-medium mb-2">Components in “{pkg.name}”</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+            {pkg.rules.map((r: any)=> (
               <label key={r.id} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={subset.has(r.id)} onChange={()=> toggle(r.id)} />
-                <span className="font-medium">{r.id}</span>
+                <input type="checkbox" checked={check.has(r.id)} onChange={()=> toggle(r.id)} />
+                <span>{r.id}</span>
               </label>
             ))}
           </div>
-          <div className="mt-3 flex items-center justify-end gap-2">
-            <button onClick={()=> { onApplySubset && onApplySubset(pkg.name, Array.from(subset)); setShowSubset(false); }} className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white">Apply selected</button>
+          <div className="text-xs text-gray-500 mt-2">Checked items will be applied; you can uncheck to apply only part of the package.</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ===== New: Single consolidated Packages… button (create/manage)
+function PackagesManageButton({ packages, setPackages }:{packages: any[], setPackages: (pkgs: any[])=>void}){
+  const [open,setOpen]=useState(false);
+  const [pkgName,setPkgName]=useState("");
+
+  function savePackagesLS(next: any[]){ setPackages(next); savePackages(next); }
+
+  // This button does not directly know selected columns/rules; we allow users to
+  // create empty packages here or import/export. For “save from selected” keep
+  // using your mapper-level action if desired — or wire it in here by passing
+  // a callback with the current selection.
+
+  return (
+    <>
+      <button onClick={()=> setOpen(true)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Packages…</button>
+      {open && (
+        <div className="fixed inset-0 z-40 bg-black/30 grid place-items-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl p-4">
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-lg font-semibold">Packages</div>
+              <button onClick={()=> setOpen(false)} className="px-3 py-1.5 rounded-xl border">Close</button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="border rounded-xl p-3">
+                <div className="font-medium mb-2">Create / Rename / Delete</div>
+                <div className="flex items-center gap-2 mb-2">
+                  <input value={pkgName} onChange={(e)=> setPkgName(e.target.value)} placeholder="New package name" className="border rounded-lg px-2 py-1 text-sm" />
+                  <button onClick={()=>{ if(!pkgName.trim()) return; const next=[...packages,{name:pkgName.trim(), rules:[]}]; savePackagesLS(next); setPkgName(""); }} className="px-3 py-1.5 rounded-xl border bg-indigo-50 text-indigo-700">Create empty</button>
+                </div>
+                <ul className="space-y-2 max-h-64 overflow-auto">
+                  {packages.map((p: any,idx: number)=> (
+                    <li key={p.name+idx} className="p-2 border rounded-xl flex items-center gap-2">
+                      <input defaultValue={p.name} onBlur={(e)=>{ const nn=e.target.value.trim(); if(nn && nn!==p.name){ const next=packages.map((x)=> x.name===p.name? {...x, name: nn}: x); savePackagesLS(next); } }} className="border rounded px-2 py-1 text-sm flex-1" />
+                      <button onClick={()=>{ const next=packages.filter((x)=> x.name!==p.name); savePackagesLS(next); }} className="px-2 py-1 text-xs rounded-lg border text-red-600">Delete</button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="border rounded-xl p-3">
+                <div className="font-medium mb-2">Import / Export / Restore</div>
+                <div className="flex items-center gap-2 mb-2">
+                  <button onClick={()=> downloadBlob(JSON.stringify(packages,null,2),'packages.json','application/json')} className="px-3 py-1.5 rounded-xl border">Export JSON</button>
+                  <label className="px-3 py-1.5 rounded-xl border cursor-pointer">Import JSON
+                    <input type="file" accept="application/json" className="hidden" onChange={(e)=> e.target.files?.[0] && importJSON(e.target.files[0], (data)=>{ if(Array.isArray(data)){ savePackagesLS(data);} else { alert('Invalid package file'); } })} />
+                  </label>
+                  <button onClick={()=> savePackagesLS(STARTERS)} className="px-3 py-1.5 rounded-xl border bg-indigo-50 text-indigo-700">Restore Starters</button>
+                </div>
+                <div className="text-xs text-gray-500">Export lets you share presets; restore re-seeds the common starters.</div>
+              </div>
+            </div>
+
           </div>
         </div>
-      </div>
-    )}
-  </div>
-); }
+      )}
+    </>
+  );
+}
 
-function IssuesTable({ issues }){ const [q,setQ]=useState(""); const [col,setCol]=useState(""); const [rule,setRule]=useState(""); const filtered=useMemo(()=> (issues||[]).filter((i)=>{ const Q=q.trim().toLowerCase(); if(Q && !String(i.before??"").toLowerCase().includes(Q) && !String(i.after??"").toLowerCase().includes(Q) && !String(i.message??"").toLowerCase().includes(Q)) return false; if(col && i.column!==col) return false; if(rule && i.ruleId!==rule) return false; return true; }),[issues,q,col,rule]); return (
+// ===== Legacy manage (optional) =====
+function LegacyManage({ packages, setPackages }:{packages: any[], setPackages: (pkgs: any[])=>void}){
+  return (
+    <section className="bg-white rounded-2xl shadow p-6">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-lg font-semibold">5) Manage Packages (Legacy)</h2>
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="border rounded-2xl p-4">
+          <div className="font-medium mb-2">Packages</div>
+          <ul className="space-y-2 max-h-72 overflow-auto">
+            {packages.map((p: any)=> (
+              <li key={p.name} className="p-2 border rounded-xl flex items-center gap-2">
+                <span className="text-sm">{p.name}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="border rounded-2xl p-4 text-sm text-gray-500">
+          This page is kept for compatibility; prefer using the **Packages…** button on the Mapper page.
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ===== Issues table & exports =====
+function IssuesTable({ issues }:{issues: any[]}){ const [q,setQ]=useState(""); const [col,setCol]=useState(""); const [rule,setRule]=useState(""); const filtered=useMemo(()=> (issues||[]).filter((i: any)=>{ const Q=q.trim().toLowerCase(); if(Q && !String(i.before??"").toLowerCase().includes(Q) && !String(i.after??"").toLowerCase().includes(Q) && !String(i.message??"").toLowerCase().includes(Q)) return false; if(col && i.column!==col) return false; if(rule && i.ruleId!==rule) return false; return true; }),[issues,q,col,rule]); return (
   <div>
     <div className="flex flex-wrap gap-2 mb-2">
-      <input value={q} onChange={(e)=> setQ(e.target.value)} placeholder="Search value..." className="border rounded-lg px-2 py-1 text-sm" />
+      <input value={q} onChange={(e)=> setQ(e.target.value)} placeholder="Search value…" className="border rounded-lg px-2 py-1 text-sm" />
       <input value={col} onChange={(e)=> setCol(e.target.value)} placeholder="Filter by column" className="border rounded-lg px-2 py-1 text-sm" />
       <input value={rule} onChange={(e)=> setRule(e.target.value)} placeholder="Filter by rule id" className="border rounded-lg px-2 py-1 text-sm" />
       <span className="text-sm text-gray-500 self-center">Showing {filtered.length} of {(issues||[]).length}</span>
     </div>
-    <div className="overflow-auto border rounded-xl max-h-[50vh]">
+    <div className="overflow-auto border rounded-2xl max-h-[50vh]">
       <table className="min-w-full text-xs">
         <thead className="bg-gray-50 sticky top-0"><tr>
           <th className="text-left p-2 border-b">Row</th>
@@ -533,4 +509,4 @@ function IssuesTable({ issues }){ const [q,setQ]=useState(""); const [col,setCol
   </div>
 ); }
 
-function exportIssuesCSV(issues){ const rows=(issues||[]).map((i)=> ({ Row:i.rowIndex, Column:i.column, Rule:i.ruleId, Issue:i.message, Before:i.before, Suggested:i.after })); exportAsCSV(rows, 'issues.csv'); }
+function exportIssuesCSV(issues: any[]){ const rows=(issues||[]).map((i: any)=> ({ Row:i.rowIndex, Column:i.column, Rule:i.ruleId, Issue:i.message, Before:i.before, Suggested:i.after })); exportAsCSV(rows, 'issues.csv'); }
