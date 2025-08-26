@@ -1,5 +1,5 @@
-'use client';
 
+'use client';
 import React, { useEffect, useMemo, useState } from "react";
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
@@ -80,7 +80,7 @@ function runRuleOnValue(rule: any,value: any,column: string,params: any){ const 
   case 'numberRange': { if(isEmpty(v0)) return {ok:true, after:v0}; const n=typeof v0==='number'? v0 : Number(vStr.replace(/,/g,'')); if(Number.isNaN(n)) return {issue:'Not a number', after:v0}; const {min,max}=params||{}; if(min!==undefined && n<Number(min)) return {issue:`Below min ${min}`, after:v0}; if(max!==undefined && n>Number(max)) return {issue:`Above max ${max}`, after:v0}; return {ok:true, after:v0}; }
   case 'dateParse': { if(isEmpty(v0)) return {ok:true, after:v0}; const d=dayjs(v0); if(!d.isValid()) return {issue:'Unparseable date', after:v0}; const after=d.format('YYYY-MM-DD'); if(after!==v0) return {issue:'Reformatted date', after}; return {ok:true, after}; }
   case 'unique': { return {ok:true, after:v0}; }
-  case 'regex': { const {pattern,flags}=params||{}; if(!pattern) return {ok:true, after:v0}; try{ const re=new RegExp(pattern, flags||undefined); if(!isEmpty(v0) && !re.test(asString(v0))) return {issue:`Does not match /${pattern}/${flags||''}`, after:v0}; return {ok:true, after:v0}; }catch{ return {issue:'Bad regex pattern', after:v0}; } }
+  case 'regex': { const {pattern,flags}=params||{}; if(!pattern) return {ok:true, after:v0}; try{ const re=new RegExp(pattern, flags||undefined); if(!isEmpty(v0) && !re.test(asString(v0))) return {issue:`Does not match /${pattern}/${flags||''}`, after:v0}; return {ok:true, after:v0}; }catch{ return {issue:'Bad regex pattern', after:v0}; }}
   default: return {ok:true, after:v0}; }
 }
 
@@ -466,7 +466,7 @@ function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete,
 
     <select value={selected} onChange={(e)=> setSelected(e.target.value)} className="border rounded-lg px-2 py-1 text-sm">
       <option value="">Select package</option>
-      {packages.map((p: any)=> (<option key={p.name} value={p.name}>{p.name}</option>))}
+      {packages.map((p)=> (<option key={p.name} value={p.name}>{p.name}</option>))}
     </select>
     <button onClick={()=> selected && onApply(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply</button>
     <button onClick={()=> selected && setShowSubset(true)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply some…</button>
@@ -481,7 +481,7 @@ function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete,
             <button onClick={()=> setShowSubset(false)} className="px-2 py-1 rounded-lg border">Close</button>
           </div>
           <div className="max-h-80 overflow-auto space-y-1">
-            {pkg.rules.map((r: any)=> (
+            {pkg.rules.map((r)=> (
               <label key={r.id} className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={subset.has(r.id)} onChange={()=> toggle(r.id)} />
                 <span className="font-medium">{r.id}</span>
@@ -533,4 +533,4 @@ function IssuesTable({ issues }){ const [q,setQ]=useState(""); const [col,setCol
   </div>
 ); }
 
-function exportIssuesCSV(issues: any[]){ const rows=(issues||[]).map((i)=> ({ Row:i.rowIndex, Column:i.column, Rule:i.ruleId, Issue:i.message, Before:i.before, Suggested:i.after })); exportAsCSV(rows, 'issues.csv'); }
+function exportIssuesCSV(issues){ const rows=(issues||[]).map((i)=> ({ Row:i.rowIndex, Column:i.column, Rule:i.ruleId, Issue:i.message, Before:i.before, Suggested:i.after })); exportAsCSV(rows, 'issues.csv'); }
