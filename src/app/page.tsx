@@ -79,7 +79,8 @@ function runRuleOnValue(rule, value, column, params){ const v0=value; const vStr
   case 'dateParse': { if(isEmpty(v0)) return {ok:true, after:v0}; const d=dayjs(v0); if(!d.isValid()) return {issue:'Unparseable date', after:v0}; const after=d.format('YYYY-MM-DD'); return { issue: after!==v0? 'Reformatted date': undefined, after }; }
   case 'unique': { return {ok:true, after:v0}; }
   case 'regex': { const {pattern,flags}=params||{}; if(!pattern) return {ok:true, after:v0}; try{ const re=new RegExp(pattern,flags||undefined); if(!isEmpty(v0) && !re.test(asString(v0))) return {issue:`Does not match /${pattern}/${flags||''}`, after:v0}; return {ok:true, after:v0}; }catch{ return {issue:'Bad regex pattern', after:v0}; }}
-  default: return {ok:true, after:v0}; }
+  default: return {ok:true, after:v0};
+}
 }
 
 function runRulesOnCell(rulesForCol, value, column){ let after=value; const cellIssues=[]; for(const r of rulesForCol){ const res=runRuleOnValue(r,after,column,r.params); if(res.issue) cellIssues.push({ruleId:r.id, message:res.issue, before:after, after:res.after}); after=res.after; } return { after, cellIssues }; }
@@ -101,8 +102,8 @@ export default function DataCleanerApp_RowReject(){
   const [colTypes,setColTypes]=useState({});
   const [rulesByCol,setRulesByCol]=useState({});
   const [selection,setSelection]=useState({});
-  const [packages,setPackages]=useState([]);
-  const [hiddenRuleIds,setHiddenRuleIds]=useState([]);
+  const [packages,setPackages]=useState(loadPackages());
+  const [hiddenRuleIds,setHiddenRuleIds]=useState(loadHiddenRuleIds());
 
   const [issues,setIssues]=useState([]);
   const [approved,setApproved]=useState(false);
@@ -403,20 +404,33 @@ export default function DataCleanerApp_RowReject(){
   );
 }
 
-function RuleAdder({ colType, hiddenRuleIds=[], onAdd }){ const options=RULES_REGISTRY.filter((r)=> r.appliesTo.includes(colType) && !hiddenRuleIds.includes(r.id)); const [open,setOpen]=useState(false); const [search,setSearch]=useState(""); const filtered=options.filter((o)=> o.name.toLowerCase().includes(search.toLowerCase())); return (
-  <div className="relative inline-block">
-    <button onClick={()=> setOpen((v)=> !v)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">+ Add rule</button>
-    {open && (
-      <div className="absolute right-0 mt-2 w-72 bg-white border rounded-xl shadow-lg z-10 p-2">
-        <input value={search} onChange={(e)=> setSearch(e.target.value)} placeholder="Search rules..." className="w-full border rounded-lg px-2 py-1 text-sm mb-2" />
-        <div className="max-h-64 overflow-auto">
-          {filtered.map((o)=> (<button key={o.id} onClick={()=> { onAdd(o.id); setOpen(false); }} className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-gray-100">{o.name}</button>))}
-          {filtered.length===0 && (<div className="text-xs text-gray-500 px-2 py-1">No rules for '{colType}'</div>)}
-        </div>
-      </div>
-    )}
-  </div>
-); }
+function RuleAdder({ colType, hiddenRuleIds = [], onAdd }) {
+  const options = RULES_REGISTRY.filter(
+    (r) => r.appliesTo.includes(colType) && !hiddenRuleIds.includes(r.id)
+  );
+  const [value, setValue] = useState("");
+
+  return (
+    <div className="inline-flex items-center gap-2">
+      <select
+        value={value}
+        onChange={(e) => {
+          const id = e.target.value;
+          if (!id) return;
+          onAdd?.(id);
+          // reset to placeholder so user can quickly add another rule
+          setValue("");
+        }}
+        className="border rounded-lg px-2 py-1 text-sm min-w-[14rem] bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      >
+        <option value="">+ Add rule…</option>
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>{o.name}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
 
 function RulePill({ rule, onRemove, onParamChange }){ const def=RULES_REGISTRY.find((r)=> r.id===rule.id); return (
   <div className="flex items-center gap-2 px-2 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
@@ -456,7 +470,7 @@ function PackageControls({ packages, onCreate, onApply, onApplySubset, onDelete,
       <button onClick={()=> selected && onApply(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply</button>
       <button onClick={()=> selected && setShowSubset(true)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Apply some…</button>
       <button onClick={()=> selected && onDelete(selected)} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50 text-red-600">Delete</button>
-      {onManage && <button onClick={onManage} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Manage</button>}
+      <button onClick={onManage} className="px-3 py-1.5 rounded-xl border bg-white hover:bg-gray-50">Manage</button>
 
       {showSubset && pkg && (
         <div className="fixed inset-0 z-30 bg-black/30 grid place-items-center p-4">
